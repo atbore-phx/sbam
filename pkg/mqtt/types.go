@@ -37,13 +37,13 @@ type StatePayload struct {
 	LastDecisionReason          string     `json:"last_decision_reason"`
 	ForecastHorizon             string     `json:"forecast_horizon"`
 	ConsumptionHorizon          string     `json:"consumption_horizon"`
-	ActiveWindow                *string    `json:"active_window,omitempty"`
-	ActiveWindowMaxCharge       *float64   `json:"active_window_max_charge,omitempty"`
-	ActiveWindowForecastHorizon *string    `json:"active_window_forecast_horizon,omitempty"`
-	ReserveTargetWh             *float64   `json:"reserve_target_wh,omitempty"`
-	ReserveDeficitWh            *float64   `json:"reserve_deficit_wh,omitempty"`
-	ReserveAtRisk               *bool      `json:"reserve_at_risk,omitempty"`
-	GridChargeAllowanceW        *float64   `json:"grid_charge_allowance_w,omitempty"`
+	ActiveWindow                *string    `json:"active_window"`
+	ActiveWindowMaxCharge       *float64   `json:"active_window_max_charge"`
+	ActiveWindowForecastHorizon *string    `json:"active_window_forecast_horizon"`
+	ReserveTargetWh             *float64   `json:"reserve_target_wh"`
+	ReserveDeficitWh            *float64   `json:"reserve_deficit_wh"`
+	ReserveAtRisk               *bool      `json:"reserve_at_risk,omitempty"` // omitempty stays: its template's default(false) covers a missing key, not a null
+	GridChargeAllowanceW        *float64   `json:"grid_charge_allowance_w"`
 	ChargeWindowActive          *bool      `json:"charge_window_active"`
 	ReserveWindowActive         *bool      `json:"batt_reserve_window_active"`
 	SchedulerMode               *string    `json:"scheduler_mode,omitempty"`
