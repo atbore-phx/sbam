@@ -558,13 +558,18 @@ func (r *Runner) Tick(ctx context.Context, now time.Time) error {
 		r.publishError(ctx, "tick", err)
 		return err
 	}
+	tickPayload := func(lastDecision, lastReason string) mqtt.StatePayload {
+		payload := makeBasePayload(lastDecision, lastReason, inChargeWindow, reserveWindowActive, r.cfg.SchedulerMode)
+		setActiveWindow(&payload, activeWindowName, effectiveMaxCharge, effectiveForecastHorizon)
+		return payload
+	}
 
 	storageHandler := newStorage()
 	capacityToCharge, capacityMax, socPct, storageErr := storageHandler.Handler(r.cfg.FroniusIP)
 	if storageErr != nil {
 		u.HandleError(storageErr, "storage handler failed, skipping schedule run")
 
-		payload := makeBasePayload(fronius.DecisionSkip.String(), fmt.Sprintf("storage read failed: %v", storageErr), inChargeWindow, reserveWindowActive, r.cfg.SchedulerMode)
+		payload := tickPayload(fronius.DecisionSkip.String(), fmt.Sprintf("storage read failed: %v", storageErr))
 		paused, pauseUntil := r.pauseStateAt(now)
 		payload.Paused = paused
 		payload.NextRun = pauseUntil
@@ -575,7 +580,7 @@ func (r *Runner) Tick(ctx context.Context, now time.Time) error {
 
 	if paused, pauseUntil := r.pauseStateAt(now); paused {
 		r.stopLimitLoop()
-		payload := makeBasePayload("paused", "Forecast Charging execution skipped because sbam is paused", inChargeWindow, reserveWindowActive, r.cfg.SchedulerMode)
+		payload := tickPayload("paused", "Forecast Charging execution skipped because sbam is paused")
 		payload.BatterySOCPct = &socPct
 		payload.BatteryCapacityWh = &capacityMax
 		payload.Paused = true
@@ -589,7 +594,7 @@ func (r *Runner) Tick(ctx context.Context, now time.Time) error {
 		u.Log.Infof("The current time is outside all configured charge windows")
 		capMax := capacityMax
 
-		payload := makeBasePayload(fronius.DecisionIdle.String(), "current time outside configured charging window", inChargeWindow, reserveWindowActive, r.cfg.SchedulerMode)
+		payload := tickPayload(fronius.DecisionIdle.String(), "current time outside configured charging window")
 		payload.BatterySOCPct = &socPct
 		payload.BatteryCapacityWh = &capMax
 		r.publishState(payload)
@@ -618,7 +623,7 @@ func (r *Runner) Tick(ctx context.Context, now time.Time) error {
 	if inCooldown {
 		u.Log.Info("cooldown active — charge decisions suppressed near window end")
 		capMax := capacityMax
-		payload := makeBasePayload("cooldown", "charge decisions suppressed near window end", inChargeWindow, reserveWindowActive, r.cfg.SchedulerMode)
+		payload := tickPayload("cooldown", "charge decisions suppressed near window end")
 		payload.BatterySOCPct = &socPct
 		payload.BatteryCapacityWh = &capMax
 		r.publishState(payload)
@@ -696,7 +701,7 @@ func (r *Runner) Tick(ctx context.Context, now time.Time) error {
 		r.stopLimitLoop()
 		u.HandleError(froniusErr, "fronius handler failed, skipping schedule run")
 
-		payload := makeBasePayload(fronius.DecisionSkip.String(), fmt.Sprintf("fronius handler failed: %v", froniusErr), inChargeWindow, reserveWindowActive, r.cfg.SchedulerMode)
+		payload := tickPayload(fronius.DecisionSkip.String(), fmt.Sprintf("fronius handler failed: %v", froniusErr))
 		payload.BatterySOCPct = &socPct
 		payload.BatteryCapacityWh = &capacityMax
 		payload.Paused = false
@@ -705,21 +710,13 @@ func (r *Runner) Tick(ctx context.Context, now time.Time) error {
 		return froniusErr
 	}
 
-	payload := makeBasePayload(decision.String(), reason.String(), inChargeWindow, reserveWindowActive, r.cfg.SchedulerMode)
+	payload := tickPayload(decision.String(), reason.String())
 	payload.BatterySOCPct = &socPct
 	payload.BatteryCapacityWh = &capacityMax
 	payload.ForecastTodayWh = &solarPowerProduction
 	payload.PwNetWh = &powerState.Net
 	payload.ForecastHorizon = effectiveForecastHorizon
 	payload.ConsumptionHorizon = effectiveConsumptionHorizon
-	if activeWindowName != "" {
-		awName := activeWindowName
-		payload.ActiveWindow = &awName
-		awMaxCharge := effectiveMaxCharge
-		payload.ActiveWindowMaxCharge = &awMaxCharge
-		awFH := effectiveForecastHorizon
-		payload.ActiveWindowForecastHorizon = &awFH
-	}
 	payload.ChargePct = &chargePct
 	payload.Paused = false
 
@@ -985,7 +982,7 @@ func (r *Runner) newCommandPayload(lastDecision, reason string, now time.Time) m
 		// Charge and reserve windows have no meaning in optimize mode (UX §2.5).
 		return makeBasePayload(lastDecision, reason, false, false, r.cfg.SchedulerMode)
 	}
-	inChargeWindow, _, _, _, _, _ := r.resolveActiveWindow(now)
+	inChargeWindow, maxCharge, forecastHorizon, _, windowName, _ := r.resolveActiveWindow(now)
 
 	reserveWindowActive, reserveErr := checkTimeRangeAt(now, r.cfg.BattReserveStartHR, r.cfg.BattReserveEndHR)
 	if reserveErr != nil {
@@ -993,7 +990,9 @@ func (r *Runner) newCommandPayload(lastDecision, reason string, now time.Time) m
 		reserveWindowActive = false
 	}
 
-	return makeBasePayload(lastDecision, reason, inChargeWindow, reserveWindowActive, r.cfg.SchedulerMode)
+	payload := makeBasePayload(lastDecision, reason, inChargeWindow, reserveWindowActive, r.cfg.SchedulerMode)
+	setActiveWindow(&payload, windowName, maxCharge, forecastHorizon)
+	return payload
 }
 
 // publishState publishes the provided state payload via MQTT using the

@@ -1155,7 +1155,7 @@ func strp(v string) *string { return &v }
 func intp(v int) *int { return &v }
 
 // legacyStatePayloads returns state payloads without optimizer fields; their
-// serialization must not change (T-0110 regression guard).
+// JSON is pinned in state_legacy.golden.json (T-0110 regression guard).
 func legacyStatePayloads() map[string]StatePayload {
 	ts := time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)
 	next := ts.Add(time.Hour)
@@ -1174,7 +1174,7 @@ func legacyStatePayloads() map[string]StatePayload {
 	}
 }
 
-// T-0110: legacy state payloads serialize exactly as before the optimizer fields were added.
+// T-0110: legacy state payloads serialize to the golden JSON, with no optimizer fields.
 func TestStatePayloadLegacyGolden(t *testing.T) {
 	got := map[string]string{}
 	for name, payload := range legacyStatePayloads() {

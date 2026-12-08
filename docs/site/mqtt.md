@@ -92,6 +92,7 @@ Diagnostics expose extra scheduler and operating details. Several diagnostics us
 - **Paused State**: `paused_state` — mirrors `paused` as a sensor value.
 - **Paused**: `paused` — binary_sensor (`true`/`false`). Whether automatic scheduling is paused.
 - **Charge Window**: `charge_window_active` — binary_sensor (`true`/`false`). Whether the charge window is active.
+- **Active Window**, **Active Window Max Charge**, **Active Window Forecast Horizon**: `active_window`, `active_window_max_charge` (unit: W) and `active_window_forecast_horizon` — name (`legacy` with `start_hr`/`end_hr`), max charge and forecast horizon of the charge window in effect. `null` (unknown) outside every charge window and in optimize mode.
 - **Reserve Window**: `batt_reserve_window_active` — binary_sensor (`true`/`false`). Whether the battery reserve window is active.
 - **Last Update**: `last_update` — timestamp (`ts`). Time of the last published state update.
 
@@ -149,7 +150,7 @@ Each Home Assistant button publishes to `<prefix>/cmd/<name>`, and SBAM publishe
     - `{"target_pct":<n>}` when selector value is `1..100` (capped by `max_charge`).
     - `{"target_pct":100,"ignore_max_charge":true}` when selector value is `101` (uncapped full-charge override).
 - `set_defaults`: restores inverter defaults via the configured Modbus write path.
-- Reserve and grid limit sensors (published in every state payload while the reserve window is active; payloads from ticks that do not evaluate the reserve, such as a pause or the cooldown before the window end, repeat the last values): `reserve_target_wh`, `reserve_deficit_wh`, `grid_charge_allowance_w` (only with `grid_import_limit`) and the `reserve_at_risk` binary sensor (device class `problem`). Use `reserve_at_risk` to pause a load that does not throttle itself when the battery reserve cannot be reached in time.
+- Reserve sensors (published in every state payload while the reserve window is active; payloads from ticks that do not evaluate the reserve, such as a pause or the cooldown before the window end, repeat the last values): `reserve_target_wh`, `reserve_deficit_wh` and the `reserve_at_risk` binary sensor (device class `problem`). The grid limit sensor `grid_charge_allowance_w` (only with `grid_import_limit`) is set only by ticks that evaluate a charge. In other payloads `reserve_target_wh`, `reserve_deficit_wh` and `grid_charge_allowance_w` are `null`, which Home Assistant shows as unknown. Use `reserve_at_risk` to pause a load that does not throttle itself when the battery reserve cannot be reached in time.
 - `hold`: blocks battery discharge (StorCtl_Mod = 2, OutWRte = 0 %) without forcing a charge; PV can still charge the battery. It stays until the next tick or command writes something else, and is rejected while paused, so send it before `pause`. Useful to keep the battery for later, for example while an EV charges at night.
 
 ### Command Sequencing

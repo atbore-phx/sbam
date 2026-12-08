@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -470,6 +472,102 @@ func TestMakeBasePayloadSetsCommonFields(t *testing.T) {
 	assert.Nil(t, p.ForecastTodayWh)
 	assert.Nil(t, p.PwNetWh)
 	assert.Nil(t, p.ChargePct)
+}
+
+// The key of a plain {{ value_json.<key> }} template outside the optimizer must be in every state
+// payload: a missing key makes Home Assistant log a warning and keeps a numeric sensor's last value.
+func TestBaseStatePayloadCarriesEveryPlainTemplateKey(t *testing.T) {
+	body, err := json.Marshal(makeBasePayload("idle", "outside window", false, false, "windows"))
+	require.NoError(t, err)
+	var state map[string]any
+	require.NoError(t, json.Unmarshal(body, &state))
+
+	cfg := mqtt.Config{TopicPrefix: "sbam", HADiscoveryPrefix: "homeassistant"}
+	plain := regexp.MustCompile(`^\{\{ value_json\.(\w+) \}\}$`)
+	var checked []string
+	for _, entity := range mqtt.BuildDiscoveryWithDeviceID(cfg, "1.0.0", "sbam_test") {
+		var p struct {
+			StateTopic    string `json:"state_topic"`
+			ValueTemplate string `json:"value_template"`
+		}
+		require.NoError(t, json.Unmarshal(entity.Payload, &p))
+		m := plain.FindStringSubmatch(p.ValueTemplate)
+		if m == nil || p.StateTopic != "sbam/state" {
+			continue
+		}
+		checked = append(checked, m[1])
+		assert.Contains(t, state, m[1], "%s reads a key the payload leaves out", entity.Topic)
+	}
+
+	unset := []string{"active_window", "active_window_max_charge", "active_window_forecast_horizon",
+		"reserve_target_wh", "reserve_deficit_wh", "grid_charge_allowance_w"}
+	assert.Subset(t, checked, unset)
+	for _, key := range unset {
+		assert.Nil(t, state[key], key)
+	}
+	// The reserve_at_risk template defaults a missing key to false; a null would match neither payload.
+	assert.NotContains(t, state, "reserve_at_risk")
+}
+
+// Tick and command states published while a charge window is active carry the window's sensors;
+// outside every window they are null.
+func TestActiveWindowSensorsOnEveryStateInWindow(t *testing.T) {
+	r, _ := limitRunner(t, 0)
+	r.cfg.Windows[0].ForecastHorizon = "next_day"
+	client := newFakeClient()
+	r.client = client
+	r.cfg.MQTT.Enabled = true
+	oldStorage, oldPower, oldFronius := newStorage, newPower, newFronius
+	t.Cleanup(func() { newStorage, newPower, newFronius = oldStorage, oldPower, oldFronius })
+	newStorage = func() storageClient { return &fakeStorageClient{capacityToCharge: 3870, capacityMax: 5120, socPct: 24} }
+	newPower = func() powerClient { return &fakePowerClient{forecastWh: 12000, retrieved: true} }
+	fr := &trackingFroniusClient{decision: fronius.DecisionIdle, reason: "test"}
+	newFronius = func(fronius.SunSpecType) froniusClient { return fr }
+	t.Cleanup(r.stopLimitLoop)
+	ctx := context.Background()
+
+	lastStateMsg := func() mqtt.StatePayload {
+		t.Helper()
+		msgs := drainPublishes(client)
+		for i := len(msgs) - 1; i >= 0; i-- {
+			if strings.HasSuffix(msgs[i].topic, "/state") {
+				var p mqtt.StatePayload
+				require.NoError(t, json.Unmarshal(msgs[i].payload, &p))
+				return p
+			}
+		}
+		require.FailNow(t, "no state published")
+		return mqtt.StatePayload{}
+	}
+	assertNight := func(step string, p mqtt.StatePayload) {
+		t.Helper()
+		require.NotNil(t, p.ActiveWindow, step)
+		assert.Equal(t, "night", *p.ActiveWindow, step)
+		require.NotNil(t, p.ActiveWindowMaxCharge, step)
+		assert.Equal(t, 2500.0, *p.ActiveWindowMaxCharge, step)
+		require.NotNil(t, p.ActiveWindowForecastHorizon, step)
+		assert.Equal(t, "next_day", *p.ActiveWindowForecastHorizon, step)
+	}
+
+	require.NoError(t, r.Tick(ctx, localAt("03:00")))
+	assertNight("decision tick", lastStateMsg())
+
+	fr.err = errors.New("modbus timeout")
+	require.Error(t, r.Tick(ctx, localAt("03:10")))
+	assertNight("fronius failure", lastStateMsg())
+
+	r.setPause(nil)
+	require.NoError(t, r.Tick(ctx, localAt("03:30")))
+	assertNight("paused tick", lastStateMsg())
+
+	r.handleIntent(ctx, mqtt.Intent{Kind: mqtt.IntentResume})
+	assertNight("resume command", lastStateMsg())
+
+	require.NoError(t, r.Tick(ctx, localAt("10:00")))
+	outside := lastStateMsg()
+	assert.Nil(t, outside.ActiveWindow)
+	assert.Nil(t, outside.ActiveWindowMaxCharge)
+	assert.Nil(t, outside.ActiveWindowForecastHorizon)
 }
 
 // ---------------------------------------------------------------------------
