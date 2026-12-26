@@ -120,7 +120,7 @@ With `optimizer.ev_entity` set, sbam reads the EV power every 60 seconds. When t
 
 ## Setup
 
-Check the [prerequisites](prerequisites.md#cost-optimizer-prerequisites) first: you need the Nordpool integration, a household load power sensor, enough recorder history, and access to the Home Assistant API.
+Check the [prerequisites](prerequisites.md#cost-optimizer-prerequisites) first: you need a price sensor (the Nordpool integration, or [OMIE](#omie-prices) in Spain and Portugal), a household load power sensor, enough recorder history, and access to the Home Assistant API.
 
 Two existing options matter in optimize mode:
 
@@ -169,6 +169,97 @@ optimizer:
 
 `pw_consumption` must be greater than 0 in optimize mode, because it is the static fallback for hours without history. See [Configuration → Cost Optimizer](configuration.md#cost-optimizer) for every key, its default and its valid range.
 
+OMIE prices (Spain and Portugal) { #omie-prices }
+optimizer.price_entity does not have to be a Nordpool sensor. Any sensor with the same format works:
+
+Field	Requirement
+State	The price right now. It must match the current entry in raw_today.
+unit_of_measurement	Ends in /kWh or /MWh, for example EUR/kWh
+raw_today, raw_tomorrow	Lists of {start, value} covering the whole day, hourly or per quarter-hour. raw_tomorrow may be empty.
+tomorrow_valid	false until tomorrow's prices are published
+currency	For example EUR
+The sensor from the Home Assistant OMIE integration only holds the current price, so it cannot be used directly. The integration's omie.get_prices_for_date action returns the prices for a whole day, and a template sensor can turn them into the format above.
+
+Install the OMIE integration.
+Add the sensor below to configuration.yaml. If you already have a template: key, add only the list item under it.
+Replace the values under variables with those of your own contract.
+Check the configuration and restart Home Assistant.
+Set optimizer.price_entity to sensor.omie_price_for_sbam.
+template:
+  - triggers:
+      - trigger: time_pattern
+        minutes: "/15"
+      - trigger: homeassistant
+        event: start
+    actions:
+      - variables:
+          # Example values, EUR/kWh before tax. Replace them with your own.
+          loss: 1.2            # grid losses, as a factor on the OMIE price
+          system: 0.032        # system costs and supplier fee
+          toll_peak: 0.0976    # P1: weekdays 10-14 and 18-22
+          toll_mid: 0.0293     # P2: weekdays 08-10, 14-18 and 22-24
+          toll_low: 0.0033     # P3: weekdays 00-08 and weekends
+          tax: 1.272           # electricity tax 5.11 % and VAT 21 %
+      - action: omie.get_prices_for_date
+        continue_on_error: true
+        data:
+          date: "{{ now().date().isoformat() }}"
+          countries: [es]
+        response_variable: today_prices
+      - action: omie.get_prices_for_date
+        continue_on_error: true  # fails until tomorrow's prices are published
+        data:
+          date: "{{ (now() + timedelta(days=1)).date().isoformat() }}"
+          countries: [es]
+        response_variable: tomorrow_prices
+      - variables:
+          raw_today: >-
+            {% set src = today_prices.es if today_prices is defined and today_prices and today_prices.es is defined else [] %}
+            {% set ns = namespace(l=[]) %}
+            {% for e in src %}
+            {% set t = as_datetime(e.start) %}
+            {% set low = t.weekday() >= 5 or t.hour < 8 %}
+            {% set peak = 10 <= t.hour < 14 or 18 <= t.hour < 22 %}
+            {% set toll = toll_low if low else (toll_peak if peak else toll_mid) %}
+            {% set ns.l = ns.l + [{'start': e.start, 'value': ((e.price * loss + system + toll) * tax) | round(5)}] %}
+            {% endfor %}
+            {{ ns.l }}
+          raw_tomorrow: >-
+            {% set src = tomorrow_prices.es if tomorrow_prices is defined and tomorrow_prices and tomorrow_prices.es is defined else [] %}
+            {% set ns = namespace(l=[]) %}
+            {% for e in src %}
+            {% set t = as_datetime(e.start) %}
+            {% set low = t.weekday() >= 5 or t.hour < 8 %}
+            {% set peak = 10 <= t.hour < 14 or 18 <= t.hour < 22 %}
+            {% set toll = toll_low if low else (toll_peak if peak else toll_mid) %}
+            {% set ns.l = ns.l + [{'start': e.start, 'value': ((e.price * loss + system + toll) * tax) | round(5)}] %}
+            {% endfor %}
+            {{ ns.l }}
+    sensor:
+      - name: "OMIE price for sbam"
+        unique_id: omie_price_for_sbam
+        unit_of_measurement: "EUR/kWh"
+        state: >-
+          {% set ns = namespace(v=none) %}
+          {% for e in raw_today if as_datetime(e.start) <= now() %}{% set ns.v = e.value %}{% endfor %}
+          {{ ns.v }}
+        attributes:
+          currency: EUR
+          raw_today: "{{ raw_today }}"
+          raw_tomorrow: "{{ raw_tomorrow }}"
+          tomorrow_valid: "{{ raw_tomorrow | count > 0 }}"
+The toll periods are those of the Spanish 2.0TD tariff. The sensor treats public holidays on weekdays as normal weekdays, so their daytime price is too high. For Portugal, use pt instead of es in both the countries lists and the templates, and replace the toll periods. This has not been tested.
+
+Set these options to match the sensor:
+
+Option	Value	Why
+optimizer.purchase_surcharge	24 × 0 (default)	The sensor already includes tolls and taxes. The option has one value per hour of the day, so it cannot separate weekdays from weekends.
+optimizer.vat_rate	1	Not a real VAT rate. It halves the sensor price in the sell formula, so the sell price varies less. See the note on fixed feed-in prices below.
+optimizer.sell_margin	Half the highest sensor price, minus your feed-in price	Keeps the sell price at or below what you are paid. With a peak of 0.40 and a feed-in price of 0.03, use 0.17.
+optimizer.min_gain	For example 0.05	The default of 0.50 per hour is high in EUR.
+Fixed feed-in price. sbam always derives the sell price from the price sensor, so a fixed feed-in price can only be approximated. With the values above, the sell price is 0.03 when the sensor shows 0.40, but -0.09 when it shows 0.16. Surplus PV is therefore valued too low in cheap hours, and the expected cost is not exact. This only affects the plan, not what your supplier pays you.
+
+Check the result with a dry run. The plan ends at midnight until OMIE publishes tomorrow's prices in the early afternoon. The next hourly run then includes them.
 ---
 
 ## Dry run first
