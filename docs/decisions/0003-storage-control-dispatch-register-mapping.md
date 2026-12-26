@@ -58,7 +58,7 @@ The following must be verified on hardware **[V6]**:
 ### Conversion algorithm (`BuildDispatchRegisters`, S-003)
 
 1. Reject a non-finite `rateW` or `wChaMaxW`, and an unknown action.
-2. Reject `wChaMaxW` outside `[100, 30000]` W, and `InOutWRte_SF ≠ −2`. These are read from 40346, 40362 and 40369. On rejection the caller restores defaults with `optimizer_fallback_inverter_limits`.
+2. Reject `wChaMaxW` outside `[100, 58000]` W, and `InOutWRte_SF ≠ −2`. These are read from 40346, 40362 and 40369. On rejection the caller restores defaults with `optimizer_fallback_inverter_limits`.
 3. Clamp the rate **in float** to `[0, min(opt_max_*_rate_w, wChaMaxW)]`.
 4. Compute `pf = math.Round(rate / wChaMaxW × 10000)` and clamp it to `[0, 10000]` **before** `int16(pf)`.
 5. Apply the sign only to the documented register: charge → `OutWRte = −p`, discharge → `InWRte = −p`. All other values are constants from the table.
