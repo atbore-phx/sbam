@@ -285,7 +285,7 @@ func TestBuildDispatchRegisters_Rejects_T0104(t *testing.T) {
 	}{
 		{"WChaMax 0", DispatchCommand{Mode: DispatchDischarge, RateW: 3000}, InverterLimits{0, -2}, ErrInverterLimits},
 		{"WChaMax below 100", DispatchCommand{Mode: DispatchCharge, RateW: 50}, InverterLimits{99, -2}, ErrInverterLimits},
-		{"WChaMax above 30000", DispatchCommand{Mode: DispatchCharge, RateW: 50}, InverterLimits{30001, -2}, ErrInverterLimits},
+		{"WChaMax above 58000", DispatchCommand{Mode: DispatchCharge, RateW: 50}, InverterLimits{58001, -2}, ErrInverterLimits},
 		{"WChaMax negative", DispatchCommand{Mode: DispatchHold}, InverterLimits{-5000, -2}, ErrInverterLimits},
 		{"WChaMax NaN", DispatchCommand{Mode: DispatchHold}, InverterLimits{math.NaN(), -2}, ErrInverterLimits},
 		{"WChaMax Inf", DispatchCommand{Mode: DispatchHold}, InverterLimits{math.Inf(1), -2}, ErrInverterLimits},
@@ -317,7 +317,7 @@ func TestApplyDispatch_BadInverterLimitsWritesNothing_T0104(t *testing.T) {
 	}{
 		{"WChaMax 0", 0, 0, -2},
 		{"SF -1", 5000, 0, -1},
-		{"WChaMax scaled too large", 5000, 1, -2},
+		{"WChaMax scaled too large", 6000, 1, -2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
