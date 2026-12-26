@@ -169,22 +169,27 @@ optimizer:
 
 `pw_consumption` must be greater than 0 in optimize mode, because it is the static fallback for hours without history. See [Configuration → Cost Optimizer](configuration.md#cost-optimizer) for every key, its default and its valid range.
 
-OMIE prices (Spain and Portugal) { #omie-prices }
-optimizer.price_entity does not have to be a Nordpool sensor. Any sensor with the same format works:
+### OMIE prices (Spain and Portugal) { #omie-prices }
 
-Field	Requirement
-State	The price right now. It must match the current entry in raw_today.
-unit_of_measurement	Ends in /kWh or /MWh, for example EUR/kWh
-raw_today, raw_tomorrow	Lists of {start, value} covering the whole day, hourly or per quarter-hour. raw_tomorrow may be empty.
-tomorrow_valid	false until tomorrow's prices are published
-currency	For example EUR
-The sensor from the Home Assistant OMIE integration only holds the current price, so it cannot be used directly. The integration's omie.get_prices_for_date action returns the prices for a whole day, and a template sensor can turn them into the format above.
+`optimizer.price_entity` does not have to be a Nordpool sensor. Any sensor with the same format works:
 
-Install the OMIE integration.
-Add the sensor below to configuration.yaml. If you already have a template: key, add only the list item under it.
-Replace the values under variables with those of your own contract.
-Check the configuration and restart Home Assistant.
-Set optimizer.price_entity to sensor.omie_price_for_sbam.
+| Field | Requirement |
+|-------|-------------|
+| State | The price right now. It must match the current entry in `raw_today`. |
+| `unit_of_measurement` | Ends in `/kWh` or `/MWh`, for example `EUR/kWh` |
+| `raw_today`, `raw_tomorrow` | Lists of `{start, value}` covering the whole day, hourly or per quarter-hour. `raw_tomorrow` may be empty. |
+| `tomorrow_valid` | `false` until tomorrow's prices are published |
+| `currency` | For example `EUR` |
+
+The sensor from the Home Assistant [OMIE integration](https://www.home-assistant.io/integrations/omie/) only holds the current price, so it cannot be used directly. The integration's `omie.get_prices_for_date` action returns the prices for a whole day, and a template sensor can turn them into the format above.
+
+1. Install the OMIE integration.
+2. Add the sensor below to `configuration.yaml`. If you already have a `template:` key, add only the list item under it.
+3. Replace the values under `variables` with those of your own contract.
+4. Check the configuration and restart Home Assistant.
+5. Set `optimizer.price_entity` to `sensor.omie_price_for_sbam`.
+
+```yaml
 template:
   - triggers:
       - trigger: time_pattern
@@ -248,18 +253,23 @@ template:
           raw_today: "{{ raw_today }}"
           raw_tomorrow: "{{ raw_tomorrow }}"
           tomorrow_valid: "{{ raw_tomorrow | count > 0 }}"
-The toll periods are those of the Spanish 2.0TD tariff. The sensor treats public holidays on weekdays as normal weekdays, so their daytime price is too high. For Portugal, use pt instead of es in both the countries lists and the templates, and replace the toll periods. This has not been tested.
+```
+
+The toll periods are those of the Spanish 2.0TD tariff. The sensor treats public holidays on weekdays as normal weekdays, so their daytime price is too high. For Portugal, use `pt` instead of `es` in both the `countries` lists and the templates, and replace the toll periods. This has not been tested.
 
 Set these options to match the sensor:
 
-Option	Value	Why
-optimizer.purchase_surcharge	24 × 0 (default)	The sensor already includes tolls and taxes. The option has one value per hour of the day, so it cannot separate weekdays from weekends.
-optimizer.vat_rate	1	Not a real VAT rate. It halves the sensor price in the sell formula, so the sell price varies less. See the note on fixed feed-in prices below.
-optimizer.sell_margin	Half the highest sensor price, minus your feed-in price	Keeps the sell price at or below what you are paid. With a peak of 0.40 and a feed-in price of 0.03, use 0.17.
-optimizer.min_gain	For example 0.05	The default of 0.50 per hour is high in EUR.
-Fixed feed-in price. sbam always derives the sell price from the price sensor, so a fixed feed-in price can only be approximated. With the values above, the sell price is 0.03 when the sensor shows 0.40, but -0.09 when it shows 0.16. Surplus PV is therefore valued too low in cheap hours, and the expected cost is not exact. This only affects the plan, not what your supplier pays you.
+| Option | Value | Why |
+|--------|-------|-----|
+| `optimizer.purchase_surcharge` | 24 × `0` (default) | The sensor already includes tolls and taxes. The option has one value per hour of the day, so it cannot separate weekdays from weekends. |
+| `optimizer.vat_rate` | `1` | Not a real VAT rate. It halves the sensor price in the sell formula, so the sell price varies less. See the note on fixed feed-in prices below. |
+| `optimizer.sell_margin` | Half the highest sensor price, minus your feed-in price | Keeps the sell price at or below what you are paid. With a peak of 0.40 and a feed-in price of 0.03, use `0.17`. |
+| `optimizer.min_gain` | For example `0.05` | The default of 0.50 per hour is high in EUR. |
 
-Check the result with a dry run. The plan ends at midnight until OMIE publishes tomorrow's prices in the early afternoon. The next hourly run then includes them.
+**Fixed feed-in price.** sbam always derives the sell price from the price sensor, so a fixed feed-in price can only be approximated. With the values above, the sell price is 0.03 when the sensor shows 0.40, but -0.09 when it shows 0.16. Surplus PV is therefore valued too low in cheap hours, and the expected cost is not exact. This only affects the plan, not what your supplier pays you.
+
+Check the result with a [dry run](#dry-run-first). The plan ends at midnight until OMIE publishes tomorrow's prices in the early afternoon. The next hourly run then includes them.
+
 ---
 
 ## Dry run first
