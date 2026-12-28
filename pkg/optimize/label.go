@@ -23,6 +23,7 @@ type hourModel struct {
 	maxDownWh   float64 // Dmax·f: max discharged energy per slot
 	maxUp       int     // maxUpWh in whole steps
 	maxDown     int     // maxDownWh in whole steps
+	chargeFirst bool    // fixed feed-in price: export only PV the battery cannot store
 }
 
 func newHourModel(h Hour, p Params, step float64, n int) hourModel {
@@ -39,6 +40,10 @@ func newHourModel(h Hour, p Params, step float64, n int) hourModel {
 		n:         n,
 		maxUpWh:   p.MaxChargeW * h.Fraction, // battery-side setpoint (AC-11c)
 		maxDownWh: p.MaxDischargeW * h.Fraction,
+		// Exporting now or later pays the same, so standby and discharge could
+		// only win on rounding, at the risk of an emptier battery if the PV
+		// forecast is too high.
+		chargeFirst: p.FeedInPrice > 0,
 	}
 	m.maxUp = int(math.Floor(m.maxUpWh/step + 1e-9))
 	m.maxDown = int(math.Floor(m.maxDownWh/step + 1e-9))
@@ -73,7 +78,7 @@ func (m hourModel) selfConsume(i int) int {
 func (m hourModel) candidates(dst []int, i int) ([]int, int) {
 	jsc := m.selfConsume(i)
 	dst = append(dst, jsc)
-	if i != jsc {
+	if i != jsc && !(m.chargeFirst && m.s >= 0) {
 		dst = append(dst, i)
 	}
 	lo := i
@@ -86,6 +91,9 @@ func (m hourModel) candidates(dst []int, i int) ([]int, int) {
 	}
 	for j := lo + 1; j <= hi; j++ {
 		dst = append(dst, j)
+	}
+	if m.chargeFirst {
+		return dst, jsc // no export from the battery either
 	}
 	top := i - 1 // s ≥ 0: any j < i
 	if m.s < 0 {

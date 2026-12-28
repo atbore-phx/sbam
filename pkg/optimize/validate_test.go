@@ -184,6 +184,8 @@ func TestValidateParams(t *testing.T) {
 		"min soc 100":      func(p *Params) { p.MinSocPct = 100 },
 		"vat 25":           func(p *Params) { p.VATRate = 25 },
 		"margin 11":        func(p *Params) { p.SellMargin = 11 },
+		"feed-in -0.01":    func(p *Params) { p.FeedInPrice = -0.01 },
+		"feed-in 11":       func(p *Params) { p.FeedInPrice = 11 },
 		"surcharge 11":     func(p *Params) { p.Surcharge[5] = 11 },
 		"surcharge Inf":    func(p *Params) { p.Surcharge[0] = math.Inf(1) },
 		"max hours 49":     func(p *Params) { p.MaxHours = 49 },

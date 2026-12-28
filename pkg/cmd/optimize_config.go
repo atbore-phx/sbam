@@ -32,6 +32,7 @@ const (
 	keyOptMinSocPct          = "optimizer.min_soc_pct"
 	keyOptVATRate            = "optimizer.vat_rate"
 	keyOptSellMargin         = "optimizer.sell_margin"
+	keyOptFeedInPrice        = "optimizer.feed_in_price"
 	keyOptMinGain            = "optimizer.min_gain"
 	keyOptWearCost           = "optimizer.wear_cost"
 	keyOptPurchaseSurcharge  = "optimizer.purchase_surcharge"
@@ -58,6 +59,7 @@ const (
 	defOptMinSocPct         = 7.0
 	defOptVATRate           = 0.25
 	defOptSellMargin        = 0.0
+	defOptFeedInPrice       = 0.0
 	defOptMinGain           = 0.50
 	defOptWearCost          = 0.0
 	defOptDryRun            = true
@@ -90,6 +92,7 @@ func registerOptimizeFlags(cmd *cobra.Command) {
 	f.Float64(flag(keyOptMinSocPct), defOptMinSocPct, "Minimum battery SoC in percent [0, 100)")
 	f.Float64(flag(keyOptVATRate), defOptVATRate, "VAT rate as a fraction (0.25 = 25 %)")
 	f.Float64(flag(keyOptSellMargin), defOptSellMargin, "Sell margin in currency/kWh incl. VAT")
+	f.Float64(flag(keyOptFeedInPrice), defOptFeedInPrice, "Fixed feed-in price in currency/kWh; replaces the spot-based sell price, 0 disables")
 	f.Float64(flag(keyOptEVGuardW), defOptEVGuardW, "EV charger power in W above which the battery is held instead of discharging into the car in self_consume hours; 0 disables (needs opt_ev_entity)")
 	f.Float64(flag(keyOptMinGain), defOptMinGain, "Minimum gain in currency per hour before a charge or discharge replaces self-consumption (hold and standby need a tenth); 0 disables")
 	f.Float64(flag(keyOptWearCost), defOptWearCost, "Battery wear cost in currency per kWh a forced charge or discharge moves; 0 disables")
@@ -245,6 +248,14 @@ func optCfgLoad(getenv func(string) string) (OptimizeConfig, []string, error) {
 		cfg.SellMargin = v
 		if !(v >= optCfgSurchargeMin && v <= optCfgSurchargeMax) {
 			err = fmt.Errorf("%s: must be between %v and %v, got %v", keyOptSellMargin, optCfgSurchargeMin, optCfgSurchargeMax, v)
+		}
+	}
+	addErr(err)
+
+	if v, err = optCfgFloatKey(keyOptFeedInPrice, defOptFeedInPrice, deprecated); err == nil {
+		cfg.FeedInPrice = v
+		if !(v >= 0 && v <= optCfgSurchargeMax) {
+			err = fmt.Errorf("%s: must be between 0 and %v, got %v", keyOptFeedInPrice, optCfgSurchargeMax, v)
 		}
 	}
 	addErr(err)

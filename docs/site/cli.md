@@ -73,6 +73,7 @@ sbam schedule [flags]
 | `--opt_min_soc_pct` | `OPTIMIZER_MIN_SOC_PCT` | Minimum battery SoC in percent [0, 100) | `7` |
 | `--opt_vat_rate` | `OPTIMIZER_VAT_RATE` | VAT rate as a fraction (0.25 = 25 %) | `0.25` |
 | `--opt_sell_margin` | `OPTIMIZER_SELL_MARGIN` | Sell margin in currency/kWh incl. VAT [-5, 10] | `0` |
+| `--opt_feed_in_price` | `OPTIMIZER_FEED_IN_PRICE` | Fixed feed-in price in currency/kWh [0, 10]; replaces the spot-based sell price, 0 disables | `0` |
 | `--opt_min_gain` | `OPTIMIZER_MIN_GAIN` | Minimum gain per hour before a charge or discharge replaces self-consumption; hold and standby need a tenth [0, 10] | `0.5` |
 | `--opt_wear_cost` | `OPTIMIZER_WEAR_COST` | Battery wear cost per kWh a forced charge or discharge moves [0, 5] | `0` |
 | `--opt_purchase_surcharge` | `OPTIMIZER_PURCHASE_SURCHARGE` | 24 comma-separated surcharges incl. VAT, hour 00..23 | 24 × `0` |
@@ -114,6 +115,7 @@ sbam optimize [flags]
 | `--opt_min_soc_pct` | `OPTIMIZER_MIN_SOC_PCT` | Minimum battery SoC in percent [0, 100) | `7` |
 | `--opt_vat_rate` | `OPTIMIZER_VAT_RATE` | VAT rate as a fraction (0.25 = 25 %) | `0.25` |
 | `--opt_sell_margin` | `OPTIMIZER_SELL_MARGIN` | Sell margin in currency/kWh incl. VAT [-5, 10] | `0` |
+| `--opt_feed_in_price` | `OPTIMIZER_FEED_IN_PRICE` | Fixed feed-in price in currency/kWh [0, 10]; replaces the spot-based sell price, 0 disables | `0` |
 | `--opt_min_gain` | `OPTIMIZER_MIN_GAIN` | Minimum gain per hour before a charge or discharge replaces self-consumption; hold and standby need a tenth [0, 10] | `0.5` |
 | `--opt_wear_cost` | `OPTIMIZER_WEAR_COST` | Battery wear cost per kWh a forced charge or discharge moves [0, 5] | `0` |
 | `--opt_purchase_surcharge` | `OPTIMIZER_PURCHASE_SURCHARGE` | 24 comma-separated surcharges incl. VAT, hour 00..23 | 24 × `0` |

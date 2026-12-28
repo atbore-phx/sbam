@@ -140,6 +140,9 @@ func BuildGrid(in GridInput) (Grid, Battery, []Reason, error) {
 	for k := range slots {
 		h := &slots[k]
 		h.Buy, h.Sell = BuySell(h.SpotInclVAT, h.HourOfDay, in.Params.Surcharge, in.Params.VATRate, in.Params.SellMargin)
+		if in.Params.FeedInPrice > 0 {
+			h.Sell = in.Params.FeedInPrice
+		}
 		h.ConsumptionWh = in.Profile[h.HourOfDay] * h.Fraction
 		h.PVWh = pv[k] * h.Fraction
 		sumBuy += h.Buy

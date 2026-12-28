@@ -560,6 +560,7 @@ func optParams(cfg OptimizeConfig) optimize.Params {
 		MinSocPct:     cfg.MinSocPct,
 		VATRate:       cfg.VATRate,
 		SellMargin:    cfg.SellMargin,
+		FeedInPrice:   cfg.FeedInPrice,
 		MinGain:       cfg.MinGain,
 		WearCost:      cfg.WearCost,
 		Surcharge:     cfg.Surcharge,

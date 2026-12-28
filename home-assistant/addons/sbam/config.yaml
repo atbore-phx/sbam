@@ -57,6 +57,7 @@ options:
     purchase_surcharge: "0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0"
     vat_rate: 0.25
     sell_margin: 0
+    feed_in_price: 0
     min_gain: 0.5
     wear_cost: 0
     battery_efficiency: 0.83
@@ -123,6 +124,7 @@ schema:
     purchase_surcharge: match(^\s*(-?[0-4](\.\d+)?|-5(\.0+)?|[5-9](\.\d+)?|10(\.0+)?)(\s*,\s*(-?[0-4](\.\d+)?|-5(\.0+)?|[5-9](\.\d+)?|10(\.0+)?)){23}\s*$)
     vat_rate: float(0,1)
     sell_margin: float(-5,10)
+    feed_in_price: float(0,10)?
     min_gain: float(0,10)
     wear_cost: float(0,5)
     battery_efficiency: float(0.01,1)

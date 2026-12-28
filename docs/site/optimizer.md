@@ -42,6 +42,7 @@ sell[h] = spot_incl_vat[h] / (1 + optimizer.vat_rate) - optimizer.sell_margin
 
 - The surcharges (grid tariff, taxes, supplier fee) are entered **incl. VAT**, one value per hour of the day.
 - The sell price is the spot price without VAT, minus your supplier's margin. It may be negative.
+- **Fixed feed-in price.** If you are paid the same amount for every exported kWh, set `optimizer.feed_in_price`. Then `sell[h] = optimizer.feed_in_price` for every hour, and `optimizer.sell_margin` is not used. Exporting earlier or later then pays the same, so the plan never uses `standby` or `discharge`: surplus PV charges the battery first, and only what it cannot store is exported.
 
 **Example.** Spot 2.00 DKK/kWh incl. VAT at 18:00, surcharge for hour 18 = 2.04, `optimizer.vat_rate` = 0.25, `optimizer.sell_margin` = 0.05:
 `buy = 2.00 + 2.04 = 4.04` and `sell = 2.00 / 1.25 - 0.05 = 1.55`.
@@ -133,7 +134,7 @@ Two existing options matter in optimize mode:
 2. Set `scheduler_mode` to `optimize`.
 3. Fill in `optimizer.price_entity` and `optimizer.consumption_entity`, and optionally `optimizer.ev_entity`.
 4. Paste the 24 hourly surcharges into `optimizer.purchase_surcharge` as one line, for example `0.52,0.52,0.52,0.52,0.52,0.52,0.78,0.78,0.78,0.78,0.78,0.78,0.78,0.78,0.78,0.78,0.78,2.04,2.04,2.04,2.04,0.78,0.78,0.78`.
-5. Check `optimizer.vat_rate`, `optimizer.sell_margin` and the battery values.
+5. Check `optimizer.vat_rate`, `optimizer.sell_margin` (or `optimizer.feed_in_price`) and the battery values.
 6. Leave `optimizer.dry_run` on.
 7. Save and restart the add-on.
 
