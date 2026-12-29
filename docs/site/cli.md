@@ -62,7 +62,7 @@ sbam schedule [flags]
 | `--mqtt_tls_insecure_skip` | `MQTT_TLS_INSECURE_SKIP` | Skip TLS verification | `false` |
 | `--ha_url` | `HA_URL` | Home Assistant base URL (not needed in the HA add-on) | — |
 | `--ha_token` | `HA_TOKEN` | HA long-lived access token (secret; prefer the env var) | — |
-| `--opt_price_entity` | `OPTIMIZER_PRICE_ENTITY` | Nordpool price sensor entity ID (prices incl. VAT) | — |
+| `--opt_price_entity` | `OPTIMIZER_PRICE_ENTITY` | Price sensor entity ID (prices incl. VAT), e.g. Nordpool or an [OMIE template sensor](optimizer.md#omie-prices) | — |
 | `--opt_consumption_entity` | `OPTIMIZER_CONSUMPTION_ENTITY` | Household load power sensor entity ID | — |
 | `--opt_ev_entity` | `OPTIMIZER_EV_ENTITY` | Optional EV charger power sensor entity ID | — |
 | `--opt_ev_guard_w` | `OPTIMIZER_EV_GUARD_W` | EV power in W above which the battery is held instead of discharging into the car in `self_consume` hours; 0 disables [0, 50000] | `1000` |
@@ -103,7 +103,7 @@ sbam optimize [flags]
 | `-c, --pw_consumption` | `PW_CONSUMPTION` | Daily consumption (Wh); static fallback for hours without history. Must be > 0. | `0` |
 | `--ha_url` | `HA_URL` | Home Assistant base URL (not needed in the HA add-on) | — |
 | `--ha_token` | `HA_TOKEN` | HA long-lived access token (secret; prefer the env var) | — |
-| `--opt_price_entity` | `OPTIMIZER_PRICE_ENTITY` | Nordpool price sensor entity ID (prices incl. VAT) | — |
+| `--opt_price_entity` | `OPTIMIZER_PRICE_ENTITY` | Price sensor entity ID (prices incl. VAT), e.g. Nordpool or an [OMIE template sensor](optimizer.md#omie-prices) | — |
 | `--opt_consumption_entity` | `OPTIMIZER_CONSUMPTION_ENTITY` | Household load power sensor entity ID | — |
 | `--opt_ev_entity` | `OPTIMIZER_EV_ENTITY` | Optional EV charger power sensor entity ID | — |
 | `--opt_ev_guard_w` | `OPTIMIZER_EV_GUARD_W` | EV power in W above which the battery is held instead of discharging into the car in `self_consume` hours; 0 disables [0, 50000] | `1000` |

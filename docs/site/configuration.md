@@ -239,7 +239,7 @@ To create a long-lived token for Docker or the CLI: in Home Assistant open your 
 
 | Option | Description | CLI flag | Env var | HA add-on key | Default | Valid range |
 |--------|-------------|----------|---------|---------------|---------|-------------|
-| `optimizer.price_entity` | Nordpool price sensor (prices incl. VAT), e.g. `sensor.nordpool_kwh_dk2_dkk_3_10_025`. **Required** in optimize mode. | `--opt_price_entity` | `OPTIMIZER_PRICE_ENTITY` | `optimizer.price_entity` | — | `sensor.<object_id>` (`^sensor\.[a-z0-9_]+$`) |
+| `optimizer.price_entity` | Price sensor in Home Assistant (prices incl. VAT), e.g. Nordpool (`sensor.nordpool_kwh_dk2_dkk_3_10_025`) or an [OMIE template sensor](optimizer.md#omie-prices). **Required** in optimize mode. | `--opt_price_entity` | `OPTIMIZER_PRICE_ENTITY` | `optimizer.price_entity` | — | `sensor.<object_id>` (`^sensor\.[a-z0-9_]+$`) |
 | `optimizer.consumption_entity` | Household load power sensor (W or kW), e.g. `sensor.solarnet_power_load_consumed`. **Required** in optimize mode. | `--opt_consumption_entity` | `OPTIMIZER_CONSUMPTION_ENTITY` | `optimizer.consumption_entity` | — | `sensor.<object_id>` |
 | `optimizer.ev_entity` | Optional EV charger power sensor (W or kW). Its energy is subtracted from the household load, and it drives the EV guard. | `--opt_ev_entity` | `OPTIMIZER_EV_ENTITY` | `optimizer.ev_entity` | — (EV skipped) | empty or `sensor.<object_id>` |
 | `optimizer.ev_guard_w` | EV power in W above which sbam holds the battery instead of letting it discharge into the car in `self_consume` hours. Needs `optimizer.ev_entity`. `0` disables it. See [EV guard](optimizer.md#ev-guard). | `--opt_ev_guard_w` | `OPTIMIZER_EV_GUARD_W` | `optimizer.ev_guard_w` | `1000` | `0`–`50000` |

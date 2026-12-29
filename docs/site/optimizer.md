@@ -23,7 +23,7 @@ Existing `crontab` and `windows` installations are not affected. The optimizer r
 
 | Input | Source | Used for |
 |-------|--------|----------|
-| Spot price per hour, incl. VAT | Nordpool sensor in Home Assistant (`optimizer.price_entity`). Quarter-hour prices are averaged per hour. | Buy and sell price |
+| Spot price per hour, incl. VAT | Price sensor in Home Assistant (`optimizer.price_entity`), for example Nordpool or an [OMIE template sensor](#omie-prices). Quarter-hour prices are averaged per hour. | Buy and sell price |
 | Household consumption profile | 10 days (`optimizer.history_days`) of history of the load power sensor (`optimizer.consumption_entity`), minus the EV charger (`optimizer.ev_entity`, optional) | Expected consumption per hour of day |
 | PV forecast | Solcast, always through the forecast cache (`cache_file_prefix`, `cache_time`). After Solcast reports its daily limit as exceeded, sbam stops asking until the limit resets at 00:00 UTC and uses the cache; the log says so once at Info | Expected PV production per hour |
 | Battery SoC and capacity | Fronius Solar API | Starting energy |
@@ -222,22 +222,22 @@ template:
             {% set src = today_prices.es if today_prices is defined and today_prices and today_prices.es is defined else [] %}
             {% set ns = namespace(l=[]) %}
             {% for e in src %}
-            {% set t = as_datetime(e.start) %}
+            {% set t = as_local(as_datetime(e.start)) %}
             {% set low = t.weekday() >= 5 or t.hour < 8 %}
             {% set peak = 10 <= t.hour < 14 or 18 <= t.hour < 22 %}
             {% set toll = toll_low if low else (toll_peak if peak else toll_mid) %}
-            {% set ns.l = ns.l + [{'start': e.start, 'value': ((e.price * loss + system + toll) * tax) | round(5)}] %}
+            {% set ns.l = ns.l + [{'start': t.isoformat(), 'value': ((e.price * loss + system + toll) * tax) | round(5)}] %}
             {% endfor %}
             {{ ns.l }}
           raw_tomorrow: >-
             {% set src = tomorrow_prices.es if tomorrow_prices is defined and tomorrow_prices and tomorrow_prices.es is defined else [] %}
             {% set ns = namespace(l=[]) %}
             {% for e in src %}
-            {% set t = as_datetime(e.start) %}
+            {% set t = as_local(as_datetime(e.start)) %}
             {% set low = t.weekday() >= 5 or t.hour < 8 %}
             {% set peak = 10 <= t.hour < 14 or 18 <= t.hour < 22 %}
             {% set toll = toll_low if low else (toll_peak if peak else toll_mid) %}
-            {% set ns.l = ns.l + [{'start': e.start, 'value': ((e.price * loss + system + toll) * tax) | round(5)}] %}
+            {% set ns.l = ns.l + [{'start': t.isoformat(), 'value': ((e.price * loss + system + toll) * tax) | round(5)}] %}
             {% endfor %}
             {{ ns.l }}
     sensor:
@@ -246,7 +246,7 @@ template:
         unit_of_measurement: "EUR/kWh"
         state: >-
           {% set ns = namespace(v=none) %}
-          {% for e in raw_today if as_datetime(e.start) <= now() %}{% set ns.v = e.value %}{% endfor %}
+          {% for e in raw_today + raw_tomorrow if as_datetime(e.start) <= now() %}{% set ns.v = e.value %}{% endfor %}
           {{ ns.v }}
         attributes:
           currency: EUR
@@ -255,7 +255,9 @@ template:
           tomorrow_valid: "{{ raw_tomorrow | count > 0 }}"
 ```
 
-The toll periods are those of the Spanish 2.0TD tariff. The sensor treats public holidays on weekdays as normal weekdays, so their daytime price is too high. For Portugal, use `pt` instead of `es` in both the `countries` lists and the templates, and replace the toll periods. This has not been tested.
+The toll periods are those of the Spanish 2.0TD tariff. The sensor treats public holidays on weekdays as normal weekdays, so their daytime price is too high.
+
+For Portugal, use `pt` instead of `es` in both the `countries` lists and the templates, and replace the toll periods. The OMIE integration returns all times in CET, one hour ahead of Portugal; `as_local` converts them, so Home Assistant and sbam must both use the Portuguese time zone. The OMIE day then runs from 23:00 to 23:00 local time. When the clocks change, sbam rejects the list for that day because its length does not match the local day. It then restores the inverter defaults from the time that list is published until the day is over. This has not been tested on a Portuguese installation.
 
 Set these options to match the sensor:
 
@@ -411,9 +413,9 @@ Any other command is rejected in optimize mode; none falls through to the handle
 | `optimizer_fallback_ha_unreachable` | HA API connection error, timeout or 5xx. Common while HA restarts. | Nothing if it clears next hour. Otherwise check `optimizer.ha_url` and the network. |
 | `optimizer_fallback_ha_auth_failed` | HA returned 401/403. | Docker/CLI: create a new token and update `HA_TOKEN`. Add-on: check that `homeassistant_api` is granted. |
 | `optimizer_fallback_price_entity_not_found` | `optimizer.price_entity` does not exist, or its state is `unknown`/`unavailable`. | Check the entity ID in **Developer Tools → States**. |
-| `optimizer_fallback_price_format` | The Nordpool attributes cannot be parsed, or the unit is not per kWh/MWh. | Check that the sensor has `raw_today` or `today` attributes. |
-| `optimizer_fallback_missing_prices` | No price covers the current hour, or the price sensor has not been updated for 26 h. | Check the Nordpool integration. |
-| `optimizer_fallback_price_inconsistent` | The sensor state does not match the price entry for the current hour, or the price entries are inconsistent. | Usually transient; reload the Nordpool integration if it persists. |
+| `optimizer_fallback_price_format` | The price sensor's attributes cannot be parsed, or the unit is not per kWh/MWh. | Check that the sensor has `raw_today` or `today` attributes. |
+| `optimizer_fallback_missing_prices` | No price covers the current hour, or the price sensor has not been updated for 26 h. | Check the price sensor and the integration behind it. |
+| `optimizer_fallback_price_inconsistent` | The sensor state does not match the price entry for the current hour, or the price entries are inconsistent. | Usually transient; reload the integration behind the price sensor if it persists. |
 | `optimizer_fallback_implausible_input` | An input is not a finite number or is outside its plausibility bounds (for example a price outside −5..50 per kWh). | Check the sensors named in the log line. |
 | `optimizer_fallback_soc_unavailable` | SoC or capacity could not be read from the Fronius Solar API. | Check `fronius_ip` and that the Solar API is enabled. |
 | `optimizer_fallback_solver_error` | The optimizer failed or exceeded its time budget. | Report an issue with the log. |
