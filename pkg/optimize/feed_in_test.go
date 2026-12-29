@@ -33,6 +33,13 @@ func TestFeedInPrice_ChargesBeforeExport(t *testing.T) {
 		require.NoError(t, err)
 		pl, err := Solve(context.Background(), g, b, p)
 		require.NoError(t, err)
+		require.NoError(t, ValidatePlan(pl, g, b, p, now))
+		_, sim := Simulate(pl, g, b, p)
+		require.Len(t, sim, len(pl.Hours)+1)
+		for i, h := range pl.Hours {
+			// Each slot and the initial rounding may add half a step.
+			assert.InDelta(t, h.EndWh, sim[i+1], pl.StepWh/2*float64(i+2)+1, "%v", h.Start)
+		}
 		return pl
 	}
 

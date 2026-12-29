@@ -220,8 +220,12 @@ func renderOptCLITable(w io.Writer, res optimizeResult, cfg OptimizeConfig, now 
 		res.StartSocPct, optCLIThousands(res.Battery.CapacityWh), optCLINum(cfg.MinSocPct), optCLIThousands(res.Battery.E0Wh))
 	fmt.Fprintf(&b, "%-12sefficiency %.2f  max charge %s W  max discharge %s W\n", "Model",
 		cfg.Efficiency, optCLIThousands(cfg.MaxChargeW), optCLIThousands(cfg.MaxDischargeW))
-	fmt.Fprintf(&b, "%-12s%s (%s/kWh, incl. VAT)  VAT %.2f  sell margin %.2f\n", "Prices",
-		cfg.PriceEntity, optCLICurrency(res.Currency), cfg.VATRate, cfg.SellMargin)
+	sellTerms := fmt.Sprintf("VAT %.2f  sell margin %.2f", cfg.VATRate, cfg.SellMargin)
+	if cfg.FeedInPrice > 0 { // replaces VAT and margin in the sell price
+		sellTerms = "feed-in price " + optCLINum(cfg.FeedInPrice)
+	}
+	fmt.Fprintf(&b, "%-12s%s (%s/kWh, incl. VAT)  %s\n", "Prices",
+		cfg.PriceEntity, optCLICurrency(res.Currency), sellTerms)
 	consumption := cfg.ConsumptionEntity
 	if cfg.EVEntity != "" {
 		consumption += " - EV " + cfg.EVEntity

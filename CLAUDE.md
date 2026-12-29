@@ -187,6 +187,7 @@ pkg/
     pv_test.go                - Unit tests for PV slotting
     grid.go                   - Hourly slot and grid construction (DST-aware)
     grid_test.go              - Unit tests for slots and grid
+    feed_in_test.go           - Unit tests for the fixed feed-in price
     solver.go                 - Backward dynamic-programming solver (ADR-0002)
     label.go                  - Action labelling and deterministic reason classification
     label_test.go             - Unit tests for labelling

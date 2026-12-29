@@ -133,6 +133,16 @@ func TestOptimizeCmd_T0160_TableGolden(t *testing.T) {
 	assert.Equal(t, 0, e.spy.dispatchWriter, "dispatch writer factory must never be invoked")
 }
 
+// With a fixed feed-in price the header shows that price instead of the VAT
+// rate and sell margin, which are then not used.
+func TestOptimizeCmd_FeedInPriceHeader(t *testing.T) {
+	newOptCLIEnv(t)
+	out, err := execOptCLI(t, optCLIValidArgs("--opt_feed_in_price", "0.0765")...)
+	require.NoError(t, err)
+	assert.Contains(t, out, "(DKK/kWh, incl. VAT)  feed-in price 0.0765\n")
+	assert.NotContains(t, out, "sell margin")
+}
+
 // T-0160 edge case: one row per plan hour, in the plan's order.
 func TestOptimizeCmd_T0160_OneRowPerHour(t *testing.T) {
 	e := newOptCLIEnv(t)
