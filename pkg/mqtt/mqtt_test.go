@@ -689,6 +689,12 @@ func (b *testBroker) Crash() {
 		return
 	}
 
+	// Stop listening first: a client that reconnects to the closing broker
+	// would leave Close waiting for it forever.
+	if listener, ok := b.server.Listeners.Get("mqtt-test"); ok {
+		listener.Close(func(string) {})
+	}
+
 	for _, client := range b.server.Clients.GetAll() {
 		client.Stop(errors.New("test broker crash"))
 	}
