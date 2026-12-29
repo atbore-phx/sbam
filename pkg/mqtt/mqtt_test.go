@@ -712,9 +712,20 @@ func mustConnectClient(t *testing.T, cfg Config) Client {
 	client, err := New(cfg)
 	require.NoError(t, err)
 
+	// Connect returns before the on-connect handler has finished publishing.
+	// Wait for it, so it cannot log into a later test's observed logger.
+	ready := make(chan struct{})
+	var readyOnce sync.Once
+	client.OnConnect(func() { readyOnce.Do(func() { close(ready) }) })
+
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
 	require.NoError(t, client.Connect(ctx))
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for the on-connect handler")
+	}
 
 	return client
 }
