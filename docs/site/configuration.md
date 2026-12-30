@@ -24,7 +24,7 @@ sbam takes the PV forecast from one of two sources, chosen with `pv_source`:
 | `pv_entity_tomorrow` | Entity ID of the integration's "Forecast tomorrow" sensor. Required with `ha_solcast`. | `--pv_entity_tomorrow` | `PV_ENTITY_TOMORROW` | `pv_entity_tomorrow` | `sensor.solcast_pv_forecast_forecast_tomorrow` |
 | `pv_entity_last_polled` | Entity ID of the integration's "API last polled" sensor. A forecast polled more than 24 hours ago is not used. Empty disables this check. | `--pv_entity_last_polled` | `PV_ENTITY_LAST_POLLED` | `pv_entity_last_polled` | `sensor.solcast_pv_forecast_api_last_polled` |
 
-The three `pv_entity_*` keys must match `^sensor\.[a-z0-9_]+$` (`pv_entity_last_polled` may also be empty). They are validated only when `pv_source: ha_solcast`, so a `solcast_api` configuration is never stopped by them. All problems are reported in one startup message. The defaults are the integration's English entity IDs; with another HA language or renamed entities, copy the IDs from **Settings → Devices & services → Solcast PV Forecast → Entities**. All `pv_*` CLI flags are long-only and exist on `schedule`, `estimate` and `optimize`.
+An environment variable that is set but empty counts for the `pv_entity_*` keys: `PV_ENTITY_LAST_POLLED=` disables the check, and an empty today or tomorrow entity is a startup error. The three `pv_entity_*` keys must match `^sensor\.[a-z0-9_]+$` (`pv_entity_last_polled` may also be empty). They are validated only when `pv_source: ha_solcast`, so a `solcast_api` configuration is never stopped by them. All problems are reported in one startup message. The defaults are the integration's English entity IDs; with another HA language or renamed entities, copy the IDs from **Settings → Devices & services → Solcast PV Forecast → Entities**. All `pv_*` CLI flags are long-only and exist on `schedule`, `estimate` and `optimize`.
 
 What changes with `pv_source: ha_solcast`:
 
@@ -32,7 +32,7 @@ What changes with `pv_source: ha_solcast`:
 - **No forecast cache.** `cache_forecast`, `cache_time` and `cache_file_prefix` are not used; the entities are read on every run.
 - **Home Assistant access is needed in every mode.** `schedule` (all scheduler modes), `estimate` and `optimize` reach Home Assistant as described in [Home Assistant API](#home-assistant-api). In the add-on there is nothing to set.
 - **Every place that uses PV switches source**: classic `crontab`/`windows` runs, `sbam estimate`, and optimize mode. Periods are assigned to days by their local date, as with the Solcast API.
-- **Failures degrade like a missing forecast.** There is no fallback to the Solcast API. A failed or stale read logs a Warn naming the entity. A classic run then runs without forecast and publishes the error on MQTT (`<prefix>/error`, `source: power`), optimize mode records `optimizer_pv_forecast_missing` or `optimizer_pv_forecast_stale`, and `sbam estimate` exits with code 1. In a classic run, a read that fails with an HA server error (5xx) or a connection error is retried twice, 15 s apart; auth errors, an unknown entity and invalid data are not retried. If only one of the two entities fails, the other one's periods are used.
+- **Failures degrade like a missing forecast.** There is no fallback to the Solcast API. A failed or stale read logs a Warn naming the entity. A classic run then runs without forecast and publishes the error on MQTT (`<prefix>/error`, `source: power`), optimize mode records `optimizer_pv_forecast_missing` or `optimizer_pv_forecast_stale`, and `sbam estimate` exits with code 1. In a classic run, a read that fails with an HA server error (5xx) or a connection error is retried up to twice, 15 s apart; auth errors, an unknown entity and invalid data are not retried. All reads of one run share a 40 s budget, so a later entity gets fewer retries when earlier ones used it. If only one of the two entities fails, the other one's periods are used for the day total, but `reserve_horizon: until_solar` falls back to `pw_batt_reserve` for that run.
 - **No usable periods for the day = no forecast.** When none of the integration's half-hour periods fall on the day the [forecast horizon](#forecast-horizon-modes) resolves to, sbam treats it as "no forecast", never as 0 Wh of sun. Partial coverage is used, with a Warn giving the covered and expected half-hours.
 - **Implausible values are dropped.** A period counts only when `pv_estimate` is a number between 0 and 50 kW and `period_start` is a timestamp with offset within the last 48 h and the next 72 h. A `detailedForecast` that is not a list, or has more than 1000 elements, makes that entity count as failed. Each run logs one Info line with the source, period count, total Wh and covered/expected half-hours.
 - **Last-poll check.** When `pv_entity_last_polled` cannot be read or parsed, or lies more than 10 minutes in the future, the staleness check is skipped and a Warn is logged once per process.
@@ -138,7 +138,7 @@ reserve = capacity × batt_min_soc / 100
         + Σ max(pw_base_load − PV forecast, 0) × 0.5 h
 ```
 
-The sum runs over the 30-minute forecast periods of the configured PV source (Solcast API sites, or the Home Assistant Solcast integration with `pv_source: ha_solcast`), from the window end until the first period whose forecast (summed across sites) reaches `pw_base_load`. The result is never lower than `pw_batt_reserve` and never higher than the battery capacity. Reserve charging still only happens inside the reserve window (`batt_reserve_start_hr` / `batt_reserve_end_hr`). When no forecast is available, `pw_batt_reserve` is used.
+The sum runs over the 30-minute forecast periods of the configured PV source (Solcast API sites, or the Home Assistant Solcast integration with `pv_source: ha_solcast`), from the window end until the first period whose forecast (summed across sites) reaches `pw_base_load`. The result is never lower than `pw_batt_reserve` and never higher than the battery capacity. Reserve charging still only happens inside the reserve window (`batt_reserve_start_hr` / `batt_reserve_end_hr`). When no forecast is available, or with `pv_source: ha_solcast` only one of the two forecast entities could be read, `pw_batt_reserve` is used.
 
 ```yaml
 batt_min_soc: 25         # the inverter keeps 25 %
@@ -229,24 +229,6 @@ windows:
 
 ## Home Assistant API
 
-These keys are used by `sbam schedule` with `scheduler_mode: optimize` and by `sbam optimize`. They are ignored in the other modes, so existing configurations stay valid. See [Cost-optimized Dispatch](optimizer.md) for how the optimizer works and the dry-run-first workflow.
-
-In `config.yaml` and the add-on these options are grouped under one `optimizer:` map:
-
-```yaml
-scheduler_mode: optimize
-optimizer:
-  price_entity: sensor.nordpool_kwh_dk2_dkk_3_10_025
-  consumption_entity: sensor.solarnet_power_load_consumed
-  dry_run: true
-```
-
-The CLI flags keep their flat names (`--opt_price_entity`, `--ha_url`, …). Environment variables are `OPTIMIZER_<NAME>` (for example `OPTIMIZER_PRICE_ENTITY`); for the Home Assistant access `HA_URL` and `HA_TOKEN` are the documented names. The flat keys of the first dev builds (`opt_*` in `config.yaml`, `OPT_*` in the environment) are still read for this release when the `optimizer:` key is not set, with a deprecation warning at startup. In the add-on, options saved under the old flat names are not carried over: re-enter them under **optimizer** after the update (dry run is the default until you do).
-
-All CLI flags are long-only. Every problem found at startup is reported in one message (`invalid configuration for scheduler_mode=optimize (N problems)`) and the process exits with code 1. The values are validated even in dry run.
-
-### Home Assistant API
-
 Home Assistant access is used by `scheduler_mode: optimize` (`sbam schedule` and `sbam optimize`) and by `pv_source: ha_solcast` in every command that reads PV (`schedule` in every scheduler mode, `estimate`, `optimize`). sbam only reads from Home Assistant. The plain-HTTP Warn and the access check below apply to all of them. The two keys stay in the `optimizer:` map in both cases.
 
 | Option | Description | CLI flag | Env var | HA add-on key | Default |
@@ -269,6 +251,18 @@ To create a long-lived token for Docker or the CLI: in Home Assistant open your 
 ## Cost Optimizer
 
 These keys are used by `sbam schedule` with `scheduler_mode: optimize` and by `sbam optimize`. They are ignored in the other modes, so existing configurations stay valid. See [Cost-optimized Dispatch](optimizer.md) for how the optimizer works and the dry-run-first workflow.
+
+In `config.yaml` and the add-on these options are grouped under one `optimizer:` map:
+
+```yaml
+scheduler_mode: optimize
+optimizer:
+  price_entity: sensor.nordpool_kwh_dk2_dkk_3_10_025
+  consumption_entity: sensor.solarnet_power_load_consumed
+  dry_run: true
+```
+
+The CLI flags keep their flat names (`--opt_price_entity`, `--ha_url`, …). Environment variables are `OPTIMIZER_<NAME>` (for example `OPTIMIZER_PRICE_ENTITY`); for the Home Assistant access `HA_URL` and `HA_TOKEN` are the documented names. The flat keys of the first dev builds (`opt_*` in `config.yaml`, `OPT_*` in the environment) are still read for this release when the `optimizer:` key is not set, with a deprecation warning at startup. In the add-on, options saved under the old flat names are not carried over: re-enter them under **optimizer** after the update (dry run is the default until you do).
 
 All CLI flags are long-only. Every problem found at startup is reported in one message (`invalid configuration for scheduler_mode=optimize (N problems)`) and the process exits with code 1. The values are validated even in dry run.
 

@@ -7,11 +7,13 @@ import (
 	"time"
 
 	"sbam/pkg/fronius"
+	"sbam/pkg/mqtt"
 	pw "sbam/pkg/power"
 
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 )
 
 type scheduleValidationArgs struct {
@@ -543,4 +545,68 @@ func TestCheckScheduleschedule_OptimizeSkipsLegacyChecks(t *testing.T) {
 
 	err = checkScheduleschedule("", "", "https://solcast.example.invalid", "192.0.2.10", 12000, 0, 0, "", "", nil, schedulerModeOptimize, false, "")
 	assert.Error(t, err, "optimize mode still requires the Solcast API key")
+}
+
+// setClassicPVViper configures a one-shot classic schedule run.
+func setClassicPVViper(t *testing.T, source string) {
+	t.Helper()
+	resetViper(t)
+	for k, v := range map[string]any{
+		"scheduler_mode": "crontab", "crontab": const_ct, "fronius_ip": "127.0.0.1",
+		"apikey": "k", "url": "https://solcast.example.invalid/a",
+		"start_hr": "00:00", "end_hr": "23:59", "pw_consumption": 11000.0, "max_charge": 3500.0,
+		"cache_time": 7200, "forecast_horizon": "default", "consumption_horizon": "full_day",
+		keyPVSource: source,
+	} {
+		viper.Set(k, v)
+	}
+}
+
+// The classic branch of scdCmd.RunE wires the configured PV source into the
+// runner config.
+func TestScheduleCommand_ClassicPVSourceWiring(t *testing.T) {
+	cases := []struct {
+		source string
+		want   pvDaySource
+	}{
+		{pw.PVSourceSolcastAPI, &solcastDaySource{}},
+		{pw.PVSourceHASolcast, haDaySource{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.source, func(t *testing.T) {
+			snapshotScheduleGlobals(t)
+			pvTestObserveLogs(t)
+			setClassicPVViper(t, tc.source)
+			viper.Set(keyHAURL, "http://ha.local:8123")
+			viper.Set(keyHAToken, pvTestHAToken)
+
+			var got pvDaySource
+			old := newScheduleRunner
+			newScheduleRunner = func(cfg RunnerConfig, c mqtt.Client) *Runner {
+				got = cfg.PVDay
+				return old(cfg, c)
+			}
+			t.Cleanup(func() { newScheduleRunner = old })
+
+			require.NoError(t, scdCmd.RunE(scdCmd, nil))
+
+			assert.IsType(t, tc.want, got)
+		})
+	}
+
+	t.Run("ha_solcast without HA access logs and returns nil", func(t *testing.T) {
+		snapshotScheduleGlobals(t)
+		logs := pvTestObserveLogs(t)
+		setClassicPVViper(t, pw.PVSourceHASolcast)
+		t.Setenv("SUPERVISOR_TOKEN", "")
+		oldP := newPower
+		newPower = func() powerClient { t.Fatal("no run with an invalid configuration"); return nil }
+		t.Cleanup(func() { newPower = oldP })
+
+		require.NoError(t, scdCmd.RunE(scdCmd, nil))
+
+		errs := logs.FilterLevelExact(zap.ErrorLevel).All()
+		require.NotEmpty(t, errs)
+		assert.Contains(t, errs[0].Message, "home assistant access")
+	})
 }

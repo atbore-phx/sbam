@@ -14,6 +14,7 @@ import (
 	"sbam/pkg/storage"
 
 	"github.com/spf13/pflag"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap/zapcore"
@@ -297,4 +298,18 @@ func TestEstimate_HASolcast_T0317(t *testing.T) {
 		assert.Equal(t, 1, ha.hitCount(pvTestTomorrow), "no retry in estimate")
 		require.Len(t, logs.FilterMessageSnippet("Total Forecast Solar Power").All(), 1)
 	})
+}
+
+// With solcast_api a configuration error is returned from the command (exit
+// code 1), not logged and swallowed.
+func TestEstimateCommand_SolcastAPIConfigErrorExits(t *testing.T) {
+	resetViper(t)
+	viper.Set("fronius_ip", "127.0.0.1")
+	viper.Set("apikey", "k")
+	silenceUsage, silenceErrors := estCmd.SilenceUsage, estCmd.SilenceErrors
+	t.Cleanup(func() { estCmd.SilenceUsage, estCmd.SilenceErrors = silenceUsage, silenceErrors })
+
+	var err error
+	assert.NotPanics(t, func() { err = estCmd.RunE(estCmd, nil) })
+	require.EqualError(t, err, "the --url flag must be set")
 }

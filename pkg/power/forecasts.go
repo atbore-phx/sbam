@@ -28,6 +28,10 @@ type ForecastSourceMeta struct {
 	// Missing is true when no usable forecast exists: no cache, an unreadable
 	// cache, or an empty forecast, together with a failed download.
 	Missing bool
+	// Partial is true when one of the integration's two forecast entities
+	// failed and only the other's periods are returned (HAForecastReader
+	// only).
+	Partial bool
 	// LastPolled is the Home Assistant Solcast integration's last poll time
 	// when the staleness check ran (HAForecastReader only); zero otherwise.
 	LastPolled time.Time

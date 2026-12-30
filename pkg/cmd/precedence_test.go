@@ -581,3 +581,33 @@ func pvPrecedenceResetFlags(c *cobra.Command) {
 		f.Changed = false
 	}
 }
+
+// An explicitly empty PV_ENTITY_* variable beats config.yaml and the default:
+// it disables the last-poll check and fails the required keys.
+func TestPrecedence_PVEntityEmptyEnv(t *testing.T) {
+	for _, c := range []*cobra.Command{scdCmd, estCmd, optCmd} {
+		t.Run(c.Name()+"/empty env beats yaml and default", func(t *testing.T) {
+			resetViper(t)
+			t.Cleanup(func() { pvPrecedenceResetFlags(c) })
+			writeConfig(t, "pv_source: ha_solcast\npv_entity_today: sensor.yaml_today\npv_entity_last_polled: sensor.yaml_polled\n")
+			t.Setenv("PV_ENTITY_TODAY", "")
+			t.Setenv("PV_ENTITY_TOMORROW", "")
+			t.Setenv("PV_ENTITY_LAST_POLLED", "")
+			require.NoError(t, bindFlags(c))
+
+			cfg, problems, _ := loadPVSourceConfig(optCfgNoEnv, false)
+			assert.Empty(t, cfg.Entities.LastPolled)
+			require.Len(t, problems, 2)
+			assert.Contains(t, problems[0], "pv_entity_today: required")
+			assert.Contains(t, problems[1], "pv_entity_tomorrow: required")
+		})
+		t.Run(c.Name()+"/flag beats empty env", func(t *testing.T) {
+			resetViper(t)
+			t.Cleanup(func() { pvPrecedenceResetFlags(c) })
+			t.Setenv("PV_ENTITY_LAST_POLLED", "")
+			require.NoError(t, c.Flags().Set(keyPVEntityLastPolled, "sensor.flag_polled"))
+			require.NoError(t, bindFlags(c))
+			assert.Equal(t, "sensor.flag_polled", viper.GetString(keyPVEntityLastPolled))
+		})
+	}
+}

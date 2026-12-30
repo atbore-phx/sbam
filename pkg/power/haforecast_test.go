@@ -959,3 +959,34 @@ func TestBoundedLogValueHelpers(t *testing.T) {
 		assert.Equal(t, tc.desc, describeValue(tc.v), "describeValue(%#v)", tc.v)
 	}
 }
+
+// A read with one entity missing publishes no periods for until_solar, also
+// after an earlier complete read.
+func TestHAForecastReader_PartialReadHasNoLastForecasts(t *testing.T) {
+	observeLogs(t)
+	loc := copenhagen(t)
+	entities := HAForecastEntities{Today: entToday, Tomorrow: entTomorrow}
+	now := time.Date(2026, 10, 26, 10, 0, 0, 0, loc)
+	fake := newFakeReader().
+		set(entToday, stateOf(dayElements(loc, 2026, 10, 26, 0))).
+		set(entTomorrow, stateOf(dayElements(loc, 2026, 10, 27, 0)))
+	r := NewHAForecastReader(fake, entities)
+	_, ok, err := r.DayProduction(context.Background(), ForecastHorizonToday, now)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Len(t, r.LastForecasts(), 1)
+
+	for _, c := range []struct{ failed, horizon string }{
+		{entToday, ForecastHorizonTomorrow},
+		{entTomorrow, ForecastHorizonToday},
+	} {
+		fake.errs = map[string]error{c.failed: errors.New("status 502")}
+		_, meta, err := r.Load(context.Background(), now)
+		require.NoError(t, err)
+		assert.True(t, meta.Partial, c.failed)
+		_, ok, err = r.DayProduction(context.Background(), c.horizon, now)
+		require.NoError(t, err)
+		require.True(t, ok, "the day total still uses the surviving entity")
+		assert.Nil(t, r.LastForecasts(), c.failed)
+	}
+}

@@ -110,6 +110,11 @@ func registerPVSourceFlags(cmd *cobra.Command) {
 	f.String(keyPVEntityToday, defPVEntityToday, "Solcast integration sensor with today's forecast (pv_source=ha_solcast)")
 	f.String(keyPVEntityTomorrow, defPVEntityTomorrow, "Solcast integration sensor with tomorrow's forecast (pv_source=ha_solcast)")
 	f.String(keyPVEntityLastPolled, defPVEntityLastPolled, "Solcast integration 'API last polled' sensor; forecasts older than 24 h are not used; empty disables the check (pv_source=ha_solcast)")
+	// An empty PV_ENTITY_* variable counts as set: it disables the last-poll
+	// check and is a "required" error for today and tomorrow.
+	for _, key := range []string{keyPVEntityToday, keyPVEntityTomorrow, keyPVEntityLastPolled} {
+		_ = f.SetAnnotation(key, flagAnnotationEmptyEnv, []string{"true"})
+	}
 }
 
 // pvSourceConfigError aggregates the PV configuration problems of classic

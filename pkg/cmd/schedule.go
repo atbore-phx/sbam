@@ -323,7 +323,7 @@ var scdCmd = &cobra.Command{
 			PVDay:              pvDay,
 		}
 
-		runner := NewRunner(runnerCfg, mqttClient)
+		runner := newScheduleRunner(runnerCfg, mqttClient)
 		runCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
 
@@ -390,6 +390,10 @@ var scdCmd = &cobra.Command{
 		return nil
 	},
 }
+
+// newScheduleRunner builds the runner of `sbam schedule`. A package variable
+// so tests can inspect the RunnerConfig the command wires.
+var newScheduleRunner = NewRunner
 
 // registerScdCmd registers the `schedule` command and its CLI flags.
 // This is called at program startup to hook the command into Cobra's root.

@@ -22,9 +22,10 @@ const (
 	pvHARetries = 2
 	// pvHARetryDelay spaces the retries.
 	pvHARetryDelay = 15 * time.Second
-	// pvHAClassicTimeout bounds one classic run's PV reads, retries
-	// included, so the tick stays within its 50 s budget.
-	pvHAClassicTimeout = 50 * time.Second
+	// pvHAClassicTimeout bounds one classic run's PV reads of all entities,
+	// retries included. It leaves 10 s of the tick's 50 s budget for the
+	// battery read and the inverter writes around it.
+	pvHAClassicTimeout = 40 * time.Second
 	// pvHASingleReadTimeout bounds the PV reads of `sbam estimate` (one read
 	// per entity, at most three 10 s state reads).
 	pvHASingleReadTimeout = 30 * time.Second

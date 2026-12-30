@@ -113,7 +113,8 @@ func NewHAForecastReader(r EntityReader, e HAForecastEntities) *HAForecastReader
 }
 
 // LastForecasts returns the merged periods behind the last successful
-// DayProduction call as a single site (nil before that), in the same shape
+// DayProduction call as a single site (nil before that, and when that call
+// read only one of the two forecast entities), in the same shape
 // as power.LastForecasts, so reserve_horizon until_solar can use them.
 func (h *HAForecastReader) LastForecasts() []Forecasts {
 	h.mu.Lock()
@@ -171,7 +172,8 @@ func (h *HAForecastReader) Load(ctx context.Context, now time.Time) (Forecasts, 
 		u.Log.Debugw("PV forecast overlapping periods ignored", "count", res.overlaps)
 	}
 	h.logReadSuccess(res.merged, poll)
-	return Forecasts{Forecasts: res.merged}, ForecastSourceMeta{Age: poll.age, LastPolled: poll.polled}, nil
+	partial := errToday != nil || errTomorrow != nil
+	return Forecasts{Forecasts: res.merged}, ForecastSourceMeta{Partial: partial, Age: poll.age, LastPolled: poll.polled}, nil
 }
 
 // DayProduction returns the PV production in Wh for the day resolved by
@@ -192,7 +194,7 @@ func (h *HAForecastReader) DayProduction(ctx context.Context, horizon string, no
 		return 0, false, nil
 	}
 
-	f, _, err := h.Load(ctx, now)
+	f, meta, err := h.Load(ctx, now)
 	if err != nil {
 		return 0, false, err
 	}
@@ -214,8 +216,14 @@ func (h *HAForecastReader) DayProduction(ctx context.Context, horizon string, no
 		return 0, false, fmt.Errorf("pv forecast: %w", err)
 	}
 	logTotalForecast(day, wh)
+	// A read with one entity missing has a hole of up to a day, which
+	// until_solar would count as needing no energy: publish no periods, so the
+	// reserve falls back to pw_batt_reserve.
 	h.mu.Lock()
-	h.last = &f
+	h.last = nil
+	if !meta.Partial {
+		h.last = &f
+	}
 	h.mu.Unlock()
 	u.Log.Infow("PV forecast input fingerprint", "pv_source", PVSourceHASolcast, "periods", len(f.Forecasts),
 		"total_wh", int(wh), "covered", covered, "expected", expected)
