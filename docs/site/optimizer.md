@@ -162,7 +162,7 @@ In `config.yaml` the surcharges can also be a YAML list:
 ```yaml
 scheduler_mode: optimize
 optimizer:
-  optimizer.ha_url: "http://homeassistant.local:8123"
+  ha_url: "http://homeassistant.local:8123"
   price_entity: sensor.nordpool_kwh_dk2_dkk_3_10_025
   consumption_entity: sensor.solarnet_power_load_consumed
   purchase_surcharge: [0.52, 0.52, 0.52, 0.52, 0.52, 0.52, 0.78, 0.78, 0.78, 0.78, 0.78, 0.78,
