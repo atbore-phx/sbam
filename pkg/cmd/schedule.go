@@ -670,6 +670,17 @@ func makeBasePayload(lastDecision, lastReason string, inChargeWindow, reserveWin
 	}
 }
 
+// setActiveWindow fills the active-window sensors from resolveActiveWindow's
+// result; an empty name (no window active) leaves them null.
+func setActiveWindow(p *mqtt.StatePayload, name string, maxCharge float64, forecastHorizon string) {
+	if name == "" {
+		return
+	}
+	p.ActiveWindow = &name
+	p.ActiveWindowMaxCharge = &maxCharge
+	p.ActiveWindowForecastHorizon = &forecastHorizon
+}
+
 // finalizeRunnerMode either blocks until the runner completes (interactive
 // mode) or stops the runner immediately (non-interactive mode). The runner
 // is kept alive when MQTT is enabled or when the scheduler mode has its own
