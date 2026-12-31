@@ -110,7 +110,7 @@ With `scheduler_mode: optimize`, discovery adds 5 entities and 36 per-hour plan 
 
 - **Optimizer Action attributes** come from `<prefix>/plan`: `hours`, `expected_cost`, `terminal_value`, `horizon_end`, `reasons`, `currency` and `dry_run`. This is the full plan for dashboards.
 - **Plan +NNh** is relative to the current hour: `+00h` is the hour being executed now. Its attributes are the hour's fields from the plan (`start`, `rate_w`, `soc_end_pct`, `buy`, `sell`, `consumption_wh`, `pv_wh`); `start` holds the absolute local time.
-- **Plan +NNh availability.** A plan sensor is `unavailable` when its hour is beyond the horizon (normal before tomorrow's prices are published), on every fallback (the plan is empty), and when sbam is offline.
+- **Plan +NNh availability.** A plan sensor is `unavailable` when its hour is beyond the horizon (normal with Nordpool before tomorrow's prices are published; a fixed tariff always fills all 36 hours), on every fallback (the plan is empty), and when sbam is offline.
 - The existing **Decision Reason** sensor carries the top reason code, and **Last Decision** shows the action, `fallback_defaults` or `paused`. See [reason codes](optimizer.md#reason-codes).
 
 !!! tip "Recorder"

@@ -141,7 +141,7 @@ windows:
 
 | Option | Description | CLI flag | Env var | HA add-on key | Default |
 |--------|-------------|----------|---------|---------------|---------|
-| `scheduler_mode` | Scheduling mode. `crontab` — the legacy cron engine. Uses the global `crontab` field and the top-level `start_hr`/`end_hr` single window. Fully backward-compatible with existing configs. `windows` — the new internal ticker. No cron needed. Ticks fire at per-window intervals (tick_minutes), window transitions are detected at exact boundary times, and a tick fires immediately on startup. This is the recommended mode.. `optimize` — hourly cost-optimized dispatch on spot prices; see [Cost Optimizer](#cost-optimizer) and [Cost-optimized Dispatch](optimizer.md). | `--scheduler_mode` | `SCHEDULER_MODE` | `scheduler_mode` | `crontab` |
+| `scheduler_mode` | Scheduling mode. `crontab` — the legacy cron engine. Uses the global `crontab` field and the top-level `start_hr`/`end_hr` single window. Fully backward-compatible with existing configs. `windows` — the new internal ticker. No cron needed. Ticks fire at per-window intervals (tick_minutes), window transitions are detected at exact boundary times, and a tick fires immediately on startup. This is the recommended mode.. `optimize` — hourly cost-optimized dispatch on spot prices or a fixed tariff; see [Cost Optimizer](#cost-optimizer) and [Cost-optimized Dispatch](optimizer.md). | `--scheduler_mode` | `SCHEDULER_MODE` | `scheduler_mode` | `crontab` |
 | `crontab` | Cron expression for recurring execution. Deprecated use `scheduler_mode: windows` instead.| `--crontab` | `CRONTAB` | `crontab` | `0 0 0 0 0` (CLI) / `00 00-05 * * *` (HA) |
 
 !!! warning "crontab deprecation"
@@ -212,7 +212,7 @@ optimizer:
   dry_run: true
 ```
 
-The CLI flags keep their flat names (`--opt_price_entity`, `--ha_url`, …). Environment variables are `OPTIMIZER_<NAME>` (for example `OPTIMIZER_PRICE_ENTITY`); for the Home Assistant access `HA_URL` and `HA_TOKEN` are the documented names. The flat keys of the first dev builds (`opt_*` in `config.yaml`, `OPT_*` in the environment) are still read for this release when the `optimizer:` key is not set, with a deprecation warning at startup. In the add-on, options saved under the old flat names are not carried over: re-enter them under **optimizer** after the update (dry run is the default until you do).
+The CLI flags keep their flat names (`--opt_price_entity`, `--ha_url`, …). Environment variables are `OPTIMIZER_<NAME>` (for example `OPTIMIZER_PRICE_ENTITY`); for the Home Assistant access `HA_URL` and `HA_TOKEN` are the documented names. The flat keys of the first dev builds (`opt_*` in `config.yaml`, `OPT_*` in the environment) are still read for this release when the `optimizer:` key is not set, with a deprecation warning at startup. `optimizer.price_source` and the `optimizer.static` keys came later and have neither. In the add-on, options saved under the old flat names are not carried over: re-enter them under **optimizer** after the update (dry run is the default until you do).
 
 All CLI flags are long-only. Every problem found at startup is reported in one message (`invalid configuration for scheduler_mode=optimize (N problems)`) and the process exits with code 1. The values are validated even in dry run.
 
@@ -290,7 +290,7 @@ optimizer:
     currency: AUD
 ```
 
-`optimizer.price_entity`, `optimizer.vat_rate`, `optimizer.sell_margin` and `optimizer.purchase_surcharge` are not used with a fixed tariff; a set sell margin or surcharge logs a warning, and the VAT rate, sell margin and surcharge must still hold valid values. The hours of both lists are local time: see [Fixed time-of-use tariffs](optimizer.md#fixed-time-of-use-tariffs). The `static` keys were added after the flat layout, so they have no flat `opt_*` config key or `OPT_*` variable.
+`optimizer.price_entity`, `optimizer.vat_rate`, `optimizer.sell_margin` and `optimizer.purchase_surcharge` are not used with a fixed tariff; a set sell margin or surcharge logs a warning, and the VAT rate, sell margin and surcharge must still hold valid values. The hours of both lists are local time: see [Fixed time-of-use tariffs](optimizer.md#fixed-time-of-use-tariffs). `optimizer.price_source` and the `optimizer.static` keys were added after the flat layout: a flat `opt_*` config key or `OPT_*` variable for them is ignored without a warning.
 
 **Efficiency and terminal value.** Charging ΔE into the battery costs ΔE / η, so grid-charging only pays when a later price beats the current price ÷ η. Energy left at the end of the horizon is valued at `η × mean(buy)` per kWh, so a short horizon does not empty the battery.
 

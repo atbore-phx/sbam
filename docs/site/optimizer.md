@@ -14,10 +14,10 @@ Existing `crontab` and `windows` installations are not affected. The optimizer r
 ### Receding horizon
 
 - sbam runs the optimizer once at startup and then at every full hour (`xx:00:00`).
-- Each run plans from the current hour to the last hour that has a price, capped at **36 hours**. Before tomorrow's prices are published (normally around 13:00), the horizon ends at midnight. After that, it reaches midnight tomorrow.
+- Each run plans from the current hour to the last hour that has a price, capped at **36 hours**. With Nordpool prices, the horizon ends at midnight until tomorrow's prices are published (normally around 13:00). After that, it reaches midnight tomorrow. With a [fixed tariff](#fixed-time-of-use-tariffs) every hour has a price, so the horizon is always 36 hours.
 - Only the first hour of the plan is applied. The next hour, sbam plans again with fresh prices, SoC and forecast. This is called a receding horizon.
 - The first hour is scaled to the time left in it, so a run at 14:20 plans 40 minutes for the 14:00 slot.
-- Hours follow local time. On DST days the plan has 23 or 25 hourly slots, and each slot uses the surcharge for its own local hour.
+- Hours follow local time. A DST day has 23 or 25 hourly slots, and each slot uses the surcharge (with a fixed tariff, the buy and sell price) of its own local hour.
 
 ### Inputs
 
@@ -62,7 +62,7 @@ sell[h] = optimizer.static.sell_price[hour_of_day(h)]
 - Home Assistant is only needed for the consumption history (`optimizer.consumption_entity`). When it cannot be reached or rejects the token, sbam keeps planning: with the last consumption profile for up to 26 hours, then with `pw_consumption / 24` for every hour and the reason `optimizer_consumption_static_fallback`. The warning `consumption profile build failed` in the log has the cause.
 - Every hour has a price, so the horizon is always the full 36 hours.
 - `optimizer.static.currency` is optional (for example `AUD`). It is the unit of the expected cost in the `sbam optimize` output and of the Expected Cost sensor in Home Assistant.
-- `optimizer.min_gain` and `optimizer.wear_cost` are amounts in your currency. The default `min_gain` of `0.5` suits prices of a few currency units per kWh. With prices well below 1 per kWh, lower it (for example `0.05`), or the plan stays in `self_consume`.
+- `optimizer.min_gain` is what an hour of `charge` or `discharge` must save in total, not a price per kWh ([details](#minimum-gain-and-wear-cost)). That saving is roughly the kWh moved in the hour × the price difference, minus the conversion losses. With prices well below 1 per kWh, the default of `0.5` can still allow a full-power charge before an expensive peak, but hours that save less are not charged or discharged. Lower it (for example `0.05`) to act on those too.
 
 **Example.** Synergy Midday Saver (Western Australia): cheap from 09:00 to 15:00, peak from 15:00 to 21:00, with a higher feed-in price in the peak band.
 
@@ -87,7 +87,7 @@ In `config.yaml` both prices can also be YAML lists of 24 numbers. The CLI flags
 
 ### Terminal value
 
-Energy still in the battery at the end of the horizon is valued at `η × mean(buy prices in the horizon)` per kWh. Without that, a short horizon (before tomorrow's prices arrive) would make the plan empty the battery just because the horizon ends.
+Energy still in the battery at the end of the horizon is valued at `η × mean(buy prices in the horizon)` per kWh. Without that, the plan would empty the battery just because the horizon ends, most of all when the horizon is short (with Nordpool, before tomorrow's prices arrive).
 
 The expected cost reported by sbam is:
 
@@ -110,7 +110,7 @@ A forced action is only worth a register write if it has a purpose. sbam therefo
 | `charge`, `discharge` | `optimizer.min_gain` per hour + `optimizer.wear_cost` × the kWh moved into or out of the battery beyond what self-consumption would move |
 | `hold`, `standby` | a tenth of `optimizer.min_gain` per hour |
 
-`optimizer.min_gain` defaults to 0.50 per hour and `optimizer.wear_cost` to 0 (off); both are in the price sensor's currency. A wear cost of around 0.15 DKK/kWh is a reasonable start for a home battery.
+`optimizer.min_gain` defaults to 0.50 per hour and `optimizer.wear_cost` to 0 (off); both are in the currency of the prices (the price sensor's, or that of your fixed tariff). A wear cost of around 0.15 DKK/kWh is a reasonable start for a home battery.
 
 - A discharge that would only export a few dozen Wh for a few øre stays `self_consume`, and the reason reads `optimizer_self_consume_no_gain`.
 - Charging at night for an evening peak, which saves several DKK, still happens.
@@ -196,7 +196,7 @@ In `config.yaml` the surcharges can also be a YAML list:
 ```yaml
 scheduler_mode: optimize
 optimizer:
-  optimizer.ha_url: "http://homeassistant.local:8123"
+  ha_url: "http://homeassistant.local:8123"
   price_entity: sensor.nordpool_kwh_dk2_dkk_3_10_025
   consumption_entity: sensor.solarnet_power_load_consumed
   purchase_surcharge: [0.52, 0.52, 0.52, 0.52, 0.52, 0.52, 0.78, 0.78, 0.78, 0.78, 0.78, 0.78,
@@ -309,7 +309,9 @@ On fallback, **Optimizer Action** shows `self_consume`, **Last Decision** shows 
 
 ### Who can steer the battery
 
-In optimize mode the battery follows whatever the Home Assistant price and consumption sensors say. Anyone who can change those sensor states — any Home Assistant user, an automation, or a holder of a long-lived token (for example via `POST /api/states/...`) — can make sbam charge from the grid at an expensive hour or discharge and export at a cheap one. sbam rejects implausible, stale and inconsistent prices and falls back to the inverter defaults, but a believable fake value is still acted on. The damage is limited to roughly one or two battery cycles a day times the price spread, plus wear.
+In optimize mode with Nordpool prices, the battery follows whatever the Home Assistant price and consumption sensors say. Anyone who can change those sensor states — any Home Assistant user, an automation, or a holder of a long-lived token (for example via `POST /api/states/...`) — can make sbam charge from the grid at an expensive hour or discharge and export at a cheap one. sbam rejects implausible, stale and inconsistent prices and falls back to the inverter defaults, but a believable fake value is still acted on. The damage is limited to roughly one or two battery cycles a day times the price spread, plus wear.
+
+With a [fixed tariff](#fixed-time-of-use-tariffs) no price sensor is read, so a fake sensor value cannot change the prices. A fake value of the consumption sensor or the optional EV sensor can still change what sbam does.
 
 The same applies to anyone who can publish to sbam's MQTT command topics. Treat write access to these sensors and topics like access to the inverter: limit who has Home Assistant admin rights and long-lived tokens, and protect the broker with authentication and ACLs (see [MQTT commands](#mqtt-commands-in-optimize-mode)).
 
@@ -406,9 +408,9 @@ Any other command is rejected in optimize mode; none falls through to the handle
 | `optimizer.purchase_surcharge: expected exactly 24 comma-separated numbers ... got 48` | A decimal comma (`0,52`) splits into two values. Use `.` as the decimal separator. |
 | `optimizer.vat_rate: must be a fraction between 0 and 1, got 25; did you mean 0.25?` | Enter VAT as a fraction. |
 | Warning `optimizer.ha_url uses plain http to a non-private host` | The token travels unencrypted. Use `https`. |
-| Plan sensors beyond a certain hour are `unavailable` | Normal: the horizon ends at the last published price. |
+| Plan sensors beyond a certain hour are `unavailable` | Normal with Nordpool prices: the horizon ends at the last published price. With a fixed tariff the plan always covers all 36 hours. |
 | All plan sensors `unavailable`, Optimizer Action `self_consume` | A fallback. Read **Decision Reason** and use the [reason codes](#reason-codes). |
-| Expected Cost has no unit | The currency could not be read from the price sensor yet. It is filled after the first successful price read. |
+| Expected Cost has no unit | Nordpool: the currency could not be read from the price sensor yet. It is filled after the first successful price read. Fixed tariff: `optimizer.static.currency` is empty (set it, for example to `AUD`), or no run has read the battery yet. |
 | The plan grid-charges before a sunny day | PV is missing (`optimizer_pv_forecast_missing` / `_stale`) and counted as 0 Wh. Check Solcast. |
 | `trigger_now` is rejected with `rate limited` | Wait 60 s between triggers. |
 | `set_reserve` is rejected | Expected in optimize mode; use `optimizer.min_soc_pct`. |

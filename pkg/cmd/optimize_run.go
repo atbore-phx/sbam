@@ -68,7 +68,8 @@ type optimizeResult struct {
 	// reasonsWithOverride to insert an override code (paused / manual
 	// override) at its precedence position.
 	Reasons []optimize.Reason
-	// Currency is the price currency (e.g. "DKK"); empty when no price was read.
+	// Currency is the price currency (e.g. "DKK"); empty when no price was read
+	// or the fixed tariff has no currency.
 	Currency string
 	// StartSocPct is the SoC read at the start of the run; HasSoc tells whether
 	// it was read successfully.
@@ -691,7 +692,8 @@ func optLogDegraded(rs []optimize.Reason) {
 	}
 }
 
-// optPriceFingerprint returns min/max/mean of the hourly spot prices (S-010).
+// optPriceFingerprint returns min/max/mean of the hourly spot prices, or of
+// the buy prices with a fixed tariff (S-010).
 func optPriceFingerprint(g optimize.Grid) (float64, float64, float64) {
 	if len(g.Hours) == 0 {
 		return 0, 0, 0

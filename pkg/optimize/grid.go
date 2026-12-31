@@ -8,7 +8,8 @@ import (
 
 // GridInput holds the already-derived inputs of BuildGrid.
 type GridInput struct {
-	// Prices are hourly spot prices incl. VAT keyed by absolute hour start.
+	// Prices are hourly spot prices incl. VAT (buy prices with a fixed tariff)
+	// keyed by absolute hour start.
 	// Order does not matter; slots are matched by instant.
 	Prices []HourPrice
 	// BuySell returns the buy and sell price per kWh of a slot; nil derives

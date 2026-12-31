@@ -34,7 +34,7 @@ const (
 type Hour struct {
 	Start     time.Time
 	End       time.Time
-	HourOfDay int // Start.In(loc).Hour(); indexes surcharge and profile
+	HourOfDay int // Start.In(loc).Hour(); indexes surcharge, fixed tariff and profile
 	// Fraction is the part of the slot still ahead of now, in (0, 1]. Only
 	// slot 0 can be < 1. It already scales ConsumptionWh, PVWh and the rate
 	// limits applied by the solver.

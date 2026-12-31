@@ -26,19 +26,16 @@ const optimizerGroup = "optimizer"
 // differs from the flag name.
 const flagAnnotationViperKey = "sbam_viper_key"
 
-// optKeySpec maps one nested optimizer key to its flat flag name, which is
-// also the deprecated flat config key, and its environment variables.
+// optKeySpec maps one nested optimizer key to its CLI flag and environment
+// variables; flat keys can also be set by a deprecated flat config key.
 type optKeySpec struct {
 	key       string // nested viper key, e.g. optimizer.price_entity
-	flag      string // CLI flag and deprecated flat key, e.g. opt_price_entity
+	flag      string // CLI flag, e.g. opt_price_entity; with flat also the deprecated flat config key
 	env       string // primary env var, e.g. OPTIMIZER_PRICE_ENTITY
 	aliasEnv  string // also accepted: HA_URL/HA_TOKEN (current) or OPT_* (deprecated)
 	aliasDepr bool   // aliasEnv is deprecated
-	flat      bool   // has the flat config key and aliasEnv; false for keys added after the flat layout
+	flat      bool   // was in the flat layout: has the flat config key and aliasEnv
 }
-
-// optNoFlatKey in the alias column marks a key added after the flat layout.
-const optNoFlatKey = "-"
 
 func optNestedKey(name string) string { return optimizerGroup + "." + name }
 
@@ -46,18 +43,19 @@ func optEnvName(key string) string {
 	return strings.ToUpper(strings.ReplaceAll(key, ".", "_"))
 }
 
-// optKeySpecs lists every optimizer key in add-on order.
+// optKeySpecs lists every optimizer key in add-on order. New keys take flat
+// false; a flat key with an empty alias gets the deprecated OPT_* variable.
 var optKeySpecs = func() []optKeySpec {
 	type entry struct {
 		name, flag, alias string
-		depr              bool
+		flat              bool
 	}
 	entries := []entry{
-		{"price_source", "opt_price_source", optNoFlatKey, false},
+		{"price_source", "opt_price_source", "", false},
 		{"price_entity", "opt_price_entity", "", true},
-		{"static.buy_price", "opt_static_buy_price", optNoFlatKey, false},
-		{"static.sell_price", "opt_static_sell_price", optNoFlatKey, false},
-		{"static.currency", "opt_static_currency", optNoFlatKey, false},
+		{"static.buy_price", "opt_static_buy_price", "", false},
+		{"static.sell_price", "opt_static_sell_price", "", false},
+		{"static.currency", "opt_static_currency", "", false},
 		{"consumption_entity", "opt_consumption_entity", "", true},
 		{"ev_entity", "opt_ev_entity", "", true},
 		{"ev_guard_w", "opt_ev_guard_w", "", true},
@@ -72,19 +70,16 @@ var optKeySpecs = func() []optKeySpec {
 		{"min_soc_pct", "opt_min_soc_pct", "", true},
 		{"history_days", "opt_history_days", "", true},
 		{"dry_run", "opt_dry_run", "", true},
-		{"ha_url", "ha_url", "HA_URL", false},
-		{"ha_token", "ha_token", "HA_TOKEN", false},
+		{"ha_url", "ha_url", "HA_URL", true},
+		{"ha_token", "ha_token", "HA_TOKEN", true},
 	}
 	out := make([]optKeySpec, 0, len(entries))
 	for _, e := range entries {
-		s := optKeySpec{key: optNestedKey(e.name), flag: e.flag, flat: e.alias != optNoFlatKey}
+		s := optKeySpec{key: optNestedKey(e.name), flag: e.flag, aliasEnv: e.alias, flat: e.flat}
 		s.env = optEnvName(s.key)
-		if s.flat {
-			s.aliasEnv = e.alias
-			s.aliasDepr = e.depr
-		}
 		if s.flat && s.aliasEnv == "" {
 			s.aliasEnv = strings.ToUpper(e.flag) // OPT_PRICE_ENTITY
+			s.aliasDepr = true
 		}
 		out = append(out, s)
 	}
