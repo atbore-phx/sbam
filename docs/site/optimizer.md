@@ -203,8 +203,10 @@ template:
           system: 0.032        # system costs and supplier fee
           toll_peak: 0.0976    # P1: weekdays 10-14 and 18-22
           toll_mid: 0.0293     # P2: weekdays 08-10, 14-18 and 22-24
-          toll_low: 0.0033     # P3: weekdays 00-08 and weekends
+          toll_low: 0.0033     # P3: weekdays 00-08, weekends and national holidays
           tax: 1.272           # electricity tax 5.11 % and VAT 21 %
+          # National holidays with a fixed date (MM-DD): P3 all day
+          holidays: ["01-01", "01-06", "05-01", "08-15", "10-12", "11-01", "12-06", "12-08", "12-25"]
       - action: omie.get_prices_for_date
         continue_on_error: true
         data:
@@ -223,7 +225,7 @@ template:
             {% set ns = namespace(l=[]) %}
             {% for e in src %}
             {% set t = as_local(as_datetime(e.start)) %}
-            {% set low = t.weekday() >= 5 or t.hour < 8 %}
+            {% set low = t.weekday() >= 5 or t.hour < 8 or t.strftime('%m-%d') in holidays %}
             {% set peak = 10 <= t.hour < 14 or 18 <= t.hour < 22 %}
             {% set toll = toll_low if low else (toll_peak if peak else toll_mid) %}
             {% set ns.l = ns.l + [{'start': t.isoformat(), 'value': ((e.price * loss + system + toll) * tax) | round(5)}] %}
@@ -234,7 +236,7 @@ template:
             {% set ns = namespace(l=[]) %}
             {% for e in src %}
             {% set t = as_local(as_datetime(e.start)) %}
-            {% set low = t.weekday() >= 5 or t.hour < 8 %}
+            {% set low = t.weekday() >= 5 or t.hour < 8 or t.strftime('%m-%d') in holidays %}
             {% set peak = 10 <= t.hour < 14 or 18 <= t.hour < 22 %}
             {% set toll = toll_low if low else (toll_peak if peak else toll_mid) %}
             {% set ns.l = ns.l + [{'start': t.isoformat(), 'value': ((e.price * loss + system + toll) * tax) | round(5)}] %}
@@ -255,9 +257,9 @@ template:
           tomorrow_valid: "{{ raw_tomorrow | count > 0 }}"
 ```
 
-The toll periods are those of the Spanish 2.0TD tariff. The sensor treats public holidays on weekdays as normal weekdays, so their daytime price is too high.
+The toll periods are those of the Spanish 2.0TD tariff. The national holidays with a fixed date, listed in `holidays`, are P3 all day ([CNMC Circular 3/2020, article 7](https://www.boe.es/buscar/act.php?id=BOE-A-2020-1066)). Good Friday and regional or local holidays keep the normal periods. Check the list against the holiday calendar the BOE publishes every autumn.
 
-For Portugal, use `pt` instead of `es` in both the `countries` lists and the templates, and replace the toll periods. The OMIE integration returns all times in CET, one hour ahead of Portugal; `as_local` converts them, so Home Assistant and sbam must both use the Portuguese time zone. The OMIE day then runs from 23:00 to 23:00 local time. When the clocks change, sbam rejects the list for that day because its length does not match the local day. It then restores the inverter defaults from the time that list is published until the day is over. This has not been tested on a Portuguese installation.
+For Portugal, use `pt` instead of `es` in both the `countries` lists and the templates, and replace the toll periods and `holidays`. The OMIE integration returns all times in CET, one hour ahead of Portugal; `as_local` converts them, so Home Assistant and sbam must both use the Portuguese time zone. The OMIE day then runs from 23:00 to 23:00 local time. When the clocks change, sbam rejects the lists for that day and the day after, because their length does not match the local day they start on. It restores the inverter defaults from the time the first of them is published, the afternoon before the change, until the end of the day after the change. This has not been tested on a Portuguese installation.
 
 Set these options to match the sensor:
 
@@ -270,7 +272,7 @@ Set these options to match the sensor:
 
 **Fixed feed-in price.** sbam always derives the sell price from the price sensor, so a fixed feed-in price can only be approximated. With the values above, the sell price is 0.03 when the sensor shows 0.40, but -0.09 when it shows 0.16. Surplus PV is therefore valued too low in cheap hours, and the expected cost is not exact. This only affects the plan, not what your supplier pays you.
 
-Check the result with a [dry run](#dry-run-first). The plan ends at midnight until OMIE publishes tomorrow's prices in the early afternoon. The next hourly run then includes them.
+Check the result with a [dry run](#dry-run-first). Until OMIE publishes tomorrow's prices in the early afternoon, the plan ends at midnight, or at 23:00 in Portugal. The next hourly run then includes them.
 
 ---
 
