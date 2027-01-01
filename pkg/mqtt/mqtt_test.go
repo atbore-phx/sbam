@@ -689,6 +689,12 @@ func (b *testBroker) Crash() {
 		return
 	}
 
+	// Stop listening first: a client that reconnects to the closing broker
+	// would leave Close waiting for it forever.
+	if listener, ok := b.server.Listeners.Get("mqtt-test"); ok {
+		listener.Close(func(string) {})
+	}
+
 	for _, client := range b.server.Clients.GetAll() {
 		client.Stop(errors.New("test broker crash"))
 	}
@@ -712,9 +718,20 @@ func mustConnectClient(t *testing.T, cfg Config) Client {
 	client, err := New(cfg)
 	require.NoError(t, err)
 
+	// Connect returns before the on-connect handler has finished publishing.
+	// Wait for it, so it cannot log into a later test's observed logger.
+	ready := make(chan struct{})
+	var readyOnce sync.Once
+	client.OnConnect(func() { readyOnce.Do(func() { close(ready) }) })
+
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
 	require.NoError(t, client.Connect(ctx))
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for the on-connect handler")
+	}
 
 	return client
 }
