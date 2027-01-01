@@ -36,7 +36,8 @@ type PriceMeta struct {
 	TZMismatch  bool
 }
 
-// HourPrice is the hourly mean spot price incl. VAT for one absolute hour.
+// HourPrice is the price incl. VAT of one absolute hour: the hourly mean spot
+// price, or the buy price with a fixed tariff.
 type HourPrice struct {
 	Start      time.Time
 	PriceInclV float64
