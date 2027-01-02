@@ -67,7 +67,7 @@ sbam schedule [flags]
 | `--ha_url` | `HA_URL` | Home Assistant base URL for `scheduler_mode=optimize` or `pv_source=ha_solcast` (not needed in the HA add-on) | — |
 | `--ha_token` | `HA_TOKEN` | HA long-lived access token (secret; prefer the env var) | — |
 | `--opt_price_source` | `OPTIMIZER_PRICE_SOURCE` | Price source: `nordpool` (HA Nordpool sensor) or `static` (fixed tariff) | `nordpool` |
-| `--opt_price_entity` | `OPTIMIZER_PRICE_ENTITY` | Nordpool price sensor entity ID (prices incl. VAT); required with `--opt_price_source nordpool` | — |
+| `--opt_price_entity` | `OPTIMIZER_PRICE_ENTITY` | Price sensor entity ID (prices incl. VAT), e.g. Nordpool or an [OMIE template sensor](optimizer.md#omie-prices); required with `--opt_price_source nordpool` | — |
 | `--opt_static_buy_price` | `OPTIMIZER_STATIC_BUY_PRICE` | Fixed tariff: 24 comma-separated buy prices incl. tax, hour 00..23, each [-5, 50] | — |
 | `--opt_static_sell_price` | `OPTIMIZER_STATIC_SELL_PRICE` | Fixed tariff: 24 comma-separated sell prices, hour 00..23, each [-5, 50] | — |
 | `--opt_static_currency` | `OPTIMIZER_STATIC_CURRENCY` | Currency of the fixed tariff, e.g. `AUD` (optional) | — |
@@ -116,7 +116,7 @@ sbam optimize [flags]
 | `--ha_url` | `HA_URL` | Home Assistant base URL for `scheduler_mode=optimize` or `pv_source=ha_solcast` (not needed in the HA add-on) | — |
 | `--ha_token` | `HA_TOKEN` | HA long-lived access token (secret; prefer the env var) | — |
 | `--opt_price_source` | `OPTIMIZER_PRICE_SOURCE` | Price source: `nordpool` (HA Nordpool sensor) or `static` (fixed tariff) | `nordpool` |
-| `--opt_price_entity` | `OPTIMIZER_PRICE_ENTITY` | Nordpool price sensor entity ID (prices incl. VAT); required with `--opt_price_source nordpool` | — |
+| `--opt_price_entity` | `OPTIMIZER_PRICE_ENTITY` | Price sensor entity ID (prices incl. VAT), e.g. Nordpool or an [OMIE template sensor](optimizer.md#omie-prices); required with `--opt_price_source nordpool` | — |
 | `--opt_static_buy_price` | `OPTIMIZER_STATIC_BUY_PRICE` | Fixed tariff: 24 comma-separated buy prices incl. tax, hour 00..23, each [-5, 50] | — |
 | `--opt_static_sell_price` | `OPTIMIZER_STATIC_SELL_PRICE` | Fixed tariff: 24 comma-separated sell prices, hour 00..23, each [-5, 50] | — |
 | `--opt_static_currency` | `OPTIMIZER_STATIC_CURRENCY` | Currency of the fixed tariff, e.g. `AUD` (optional) | — |
