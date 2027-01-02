@@ -324,7 +324,7 @@ optimizer:
     currency: AUD
 ```
 
-`optimizer.price_entity`, `optimizer.vat_rate`, `optimizer.sell_margin` and `optimizer.purchase_surcharge` are not used with a fixed tariff; a set sell margin or surcharge logs a warning, and the VAT rate, sell margin and surcharge must still hold valid values. The hours of both lists are local time: see [Fixed time-of-use tariffs](optimizer.md#fixed-time-of-use-tariffs). `optimizer.price_source` and the `optimizer.static` keys were added after the flat layout: a flat `opt_*` config key or `OPT_*` variable for them is ignored without a warning.
+`optimizer.price_entity`, `optimizer.vat_rate`, `optimizer.sell_margin`, `optimizer.feed_in_price` and `optimizer.purchase_surcharge` are not used with a fixed tariff; a set sell margin, feed-in price or surcharge logs a warning, and the VAT rate, sell margin, feed-in price and surcharge must still hold valid values. The hours of both lists are local time: see [Fixed time-of-use tariffs](optimizer.md#fixed-time-of-use-tariffs). `optimizer.price_source` and the `optimizer.static` keys were added after the flat layout: a flat `opt_*` config key or `OPT_*` variable for them is ignored without a warning.
 
 **Efficiency and terminal value.** Charging ΔE into the battery costs ΔE / η, so grid-charging only pays when a later price beats the current price ÷ η. Energy left at the end of the horizon is valued at `η × mean(buy)` per kWh, so a short horizon does not empty the battery.
 
