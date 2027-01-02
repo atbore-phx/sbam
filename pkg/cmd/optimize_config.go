@@ -412,6 +412,9 @@ func optCfgStaticIgnored(cfg OptimizeConfig) []string {
 	if cfg.SellMargin != 0 {
 		out = append(out, fmt.Sprintf("%s is ignored when %s=%s; %s is the sell price", keyOptSellMargin, keyOptPriceSource, optPriceSourceStatic, keyOptStaticSellPrice))
 	}
+	if cfg.FeedInPrice != 0 {
+		out = append(out, fmt.Sprintf("%s is ignored when %s=%s; %s is the sell price", keyOptFeedInPrice, keyOptPriceSource, optPriceSourceStatic, keyOptStaticSellPrice))
+	}
 	if cfg.Surcharge != ([24]float64{}) {
 		out = append(out, fmt.Sprintf("%s is ignored when %s=%s; include it in %s", keyOptPurchaseSurcharge, keyOptPriceSource, optPriceSourceStatic, keyOptStaticBuyPrice))
 	}

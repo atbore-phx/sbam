@@ -595,7 +595,7 @@ func optLoadPV(ctx context.Context, fl forecastLoader, cfg OptimizeConfig, now t
 
 // optParams maps the configuration to solver parameters.
 func optParams(cfg OptimizeConfig) optimize.Params {
-	return optimize.Params{
+	p := optimize.Params{
 		Efficiency:    cfg.Efficiency,
 		MaxChargeW:    cfg.MaxChargeW,
 		MaxDischargeW: cfg.MaxDischargeW,
@@ -607,6 +607,10 @@ func optParams(cfg OptimizeConfig) optimize.Params {
 		WearCost:      cfg.WearCost,
 		Surcharge:     cfg.Surcharge,
 	}
+	if cfg.PriceSource == optPriceSourceStatic {
+		p.FeedInPrice = 0 // the static tariff has its own sell prices
+	}
+	return p
 }
 
 // optStaticProfile is pw_consumption/24 for every hour (AC-2).

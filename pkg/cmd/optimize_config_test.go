@@ -552,6 +552,7 @@ func TestLoadOptimizeConfig_PriceSource(t *testing.T) {
 func TestLoadOptimizeConfig_StaticWarnings(t *testing.T) {
 	const (
 		marginWarn    = "optimizer.sell_margin is ignored when optimizer.price_source=static; optimizer.static.sell_price is the sell price"
+		feedInWarn    = "optimizer.feed_in_price is ignored when optimizer.price_source=static; optimizer.static.sell_price is the sell price"
 		surchargeWarn = "optimizer.purchase_surcharge is ignored when optimizer.price_source=static; include it in optimizer.static.buy_price"
 		swappedWarn   = "optimizer.static.sell_price is on average higher than optimizer.static.buy_price; check that the two lists are not swapped"
 	)
@@ -584,6 +585,14 @@ func TestLoadOptimizeConfig_StaticWarnings(t *testing.T) {
 		_, warns, err := optCfgLoad(optCfgNoEnv)
 		require.NoError(t, err)
 		assert.Equal(t, []string{marginWarn, surchargeWarn}, warns)
+	})
+	t.Run("feed-in price", func(t *testing.T) {
+		optCfgStaticBase(t)
+		viper.Set("optimizer.feed_in_price", 0.03)
+		cfg, warns, err := optCfgLoad(optCfgNoEnv)
+		require.NoError(t, err)
+		assert.Equal(t, []string{feedInWarn}, warns)
+		assert.Zero(t, optParams(cfg).FeedInPrice, "the tariff's sell prices and export actions stay in use")
 	})
 	t.Run("vat rate and zero surcharge are silent", func(t *testing.T) {
 		optCfgStaticBase(t)
