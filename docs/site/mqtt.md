@@ -92,6 +92,7 @@ Diagnostics expose extra scheduler and operating details. Several diagnostics us
 - **Paused State**: `paused_state` — mirrors `paused` as a sensor value.
 - **Paused**: `paused` — binary_sensor (`true`/`false`). Whether automatic scheduling is paused.
 - **Charge Window**: `charge_window_active` — binary_sensor (`true`/`false`). Whether the charge window is active.
+- **Active Window**, **Active Window Max Charge**, **Active Window Forecast Horizon**: `active_window`, `active_window_max_charge` (unit: W) and `active_window_forecast_horizon` — name (`legacy` with `start_hr`/`end_hr`), max charge and forecast horizon of the charge window in effect. `null` (unknown) outside every charge window and in optimize mode.
 - **Reserve Window**: `batt_reserve_window_active` — binary_sensor (`true`/`false`). Whether the battery reserve window is active.
 - **Last Update**: `last_update` — timestamp (`ts`). Time of the last published state update.
 
@@ -103,14 +104,14 @@ With `scheduler_mode: optimize`, discovery adds 5 entities and 36 per-hour plan 
 |--------|-----------|--------|--------------|----------|
 | **Optimizer Action** | `sensor.sbam_opt_action` | state `opt_action` | enum: `charge`, `hold`, `standby`, `discharge`, `self_consume` | main |
 | **Optimizer Rate** | `sensor.sbam_opt_rate_w` | state `opt_rate_w` | W, `power` | main |
-| **Expected Cost** | `sensor.sbam_opt_expected_cost` | state `opt_expected_cost` | currency of the price sensor (e.g. `DKK`), `monetary`; no unit until the currency is known | main |
+| **Expected Cost** | `sensor.sbam_opt_expected_cost` | state `opt_expected_cost` | currency of the price sensor or of `optimizer.static.currency` (e.g. `DKK`), `monetary`; no unit until the currency is known | main |
 | **Optimizer Horizon** | `sensor.sbam_opt_horizon_h` | state `opt_horizon_h` | h, `duration` | diagnostic |
 | **Optimizer Dry Run** | `binary_sensor.sbam_opt_dry_run` | state `opt_dry_run` | `on` = nothing written to the inverter | diagnostic |
 | **Plan +00h** … **Plan +35h** | `sensor.sbam_opt_plan_h00` … `sensor.sbam_opt_plan_h35` | `<prefix>/plan`, `hours[NN].action` | enum, same options as Optimizer Action | diagnostic |
 
 - **Optimizer Action attributes** come from `<prefix>/plan`: `hours`, `expected_cost`, `terminal_value`, `horizon_end`, `reasons`, `currency` and `dry_run`. This is the full plan for dashboards.
 - **Plan +NNh** is relative to the current hour: `+00h` is the hour being executed now. Its attributes are the hour's fields from the plan (`start`, `rate_w`, `soc_end_pct`, `buy`, `sell`, `consumption_wh`, `pv_wh`); `start` holds the absolute local time.
-- **Plan +NNh availability.** A plan sensor is `unavailable` when its hour is beyond the horizon (normal before tomorrow's prices are published), on every fallback (the plan is empty), and when sbam is offline.
+- **Plan +NNh availability.** A plan sensor is `unavailable` when its hour is beyond the horizon (normal with Nordpool before tomorrow's prices are published; a fixed tariff always fills all 36 hours), on every fallback (the plan is empty), and when sbam is offline.
 - The existing **Decision Reason** sensor carries the top reason code, and **Last Decision** shows the action, `fallback_defaults` or `paused`. See [reason codes](optimizer.md#reason-codes).
 
 !!! tip "Recorder"
@@ -149,7 +150,7 @@ Each Home Assistant button publishes to `<prefix>/cmd/<name>`, and SBAM publishe
     - `{"target_pct":<n>}` when selector value is `1..100` (capped by `max_charge`).
     - `{"target_pct":100,"ignore_max_charge":true}` when selector value is `101` (uncapped full-charge override).
 - `set_defaults`: restores inverter defaults via the configured Modbus write path.
-- Reserve and grid limit sensors (published in every state payload while the reserve window is active; payloads from ticks that do not evaluate the reserve, such as a pause or the cooldown before the window end, repeat the last values): `reserve_target_wh`, `reserve_deficit_wh`, `grid_charge_allowance_w` (only with `grid_import_limit`) and the `reserve_at_risk` binary sensor (device class `problem`). Use `reserve_at_risk` to pause a load that does not throttle itself when the battery reserve cannot be reached in time.
+- Reserve sensors (published in every state payload while the reserve window is active; payloads from ticks that do not evaluate the reserve, such as a pause or the cooldown before the window end, repeat the last values): `reserve_target_wh`, `reserve_deficit_wh` and the `reserve_at_risk` binary sensor (device class `problem`). The grid limit sensor `grid_charge_allowance_w` (only with `grid_import_limit`) is set only by ticks that evaluate a charge. In other payloads `reserve_target_wh`, `reserve_deficit_wh` and `grid_charge_allowance_w` are `null`, which Home Assistant shows as unknown. Use `reserve_at_risk` to pause a load that does not throttle itself when the battery reserve cannot be reached in time.
 - `hold`: blocks battery discharge (StorCtl_Mod = 2, OutWRte = 0 %) without forcing a charge; PV can still charge the battery. It stays until the next tick or command writes something else, and is rejected while paused, so send it before `pause`. Useful to keep the battery for later, for example while an EV charges at night.
 
 ### Command Sequencing
@@ -263,7 +264,7 @@ The manual force-charge sequence above is not needed in optimize mode: `force_ch
 |-------|------|---------|
 | `opt_action` | string | `charge`, `hold`, `standby`, `discharge` or `self_consume` for the current hour. `self_consume` on fallback. |
 | `opt_rate_w` | number | Rate in W, ≥ 0; the direction comes from the action. `0` for `hold`, `standby` and `self_consume`. |
-| `opt_expected_cost` | number or `null` | Expected cost over the horizon minus the terminal value, in the price sensor's currency. `null` on fallback. |
+| `opt_expected_cost` | number or `null` | Expected cost over the horizon minus the terminal value, in the currency of the price sensor or of `optimizer.static.currency`. `null` on fallback. |
 | `opt_horizon_h` | integer | Number of hours in the plan; `0` on fallback. |
 | `opt_dry_run` | boolean | `true` when nothing was written to the inverter. |
 | `opt_reasons` | string array | All applicable reason codes in precedence order; the first equals `last_decision_reason`. |
@@ -316,7 +317,7 @@ In optimize mode, after a run `last_decision` is the action, `fallback_defaults`
 |-------|---------|
 | `ts` | Time of the run (UTC). |
 | `dry_run` | `true` when the run wrote nothing. |
-| `currency` | Currency of the price sensor; empty if unknown. |
+| `currency` | Currency of the price sensor or of `optimizer.static.currency`; empty if unknown. |
 | `horizon_h` / `horizon_end` | Number of hours (up to 36) and the end of the last hour. `horizon_end` is `null` on fallback. |
 | `start_soc_pct` | SoC at the start of the run; `null` if it could not be read. |
 | `expected_cost` / `terminal_value` | Expected cost over the horizon (after subtracting the terminal value) and the value of the energy left at the end. `null` on fallback. |

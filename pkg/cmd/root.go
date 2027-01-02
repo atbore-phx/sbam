@@ -19,6 +19,10 @@ var appVersion = "dev"
 // (e.g. `sbam optimize --dry-run`).
 const flagAnnotationNoViper = "sbam_no_viper"
 
+// flagAnnotationEmptyEnv marks a flag whose environment variable counts even
+// when it is set to an empty value.
+const flagAnnotationEmptyEnv = "sbam_empty_env"
+
 var rootCmd = &cobra.Command{
 	Use:   "sbam",
 	Short: "sbam",
@@ -104,9 +108,33 @@ func bindFlags(cmd *cobra.Command) error {
 		if ann, ok := f.Annotations[flagAnnotationViperKey]; ok && len(ann) == 1 {
 			key = ann[0] // e.g. --opt_price_entity → optimizer.price_entity
 		}
+		if _, ok := f.Annotations[flagAnnotationEmptyEnv]; ok && !f.Changed && envSetEmpty(key) {
+			if err := viper.BindFlagValue(key, emptyFlagValue(key)); err != nil {
+				firstErr = err
+			}
+			return
+		}
 		if err := viper.BindPFlag(key, f); err != nil {
 			firstErr = err
 		}
 	})
 	return firstErr
 }
+
+// envSetEmpty reports whether key's environment variable is set to an empty
+// (or blank) value.
+func envSetEmpty(key string) bool {
+	v, ok := os.LookupEnv(strings.ToUpper(key))
+	return ok && strings.TrimSpace(v) == ""
+}
+
+// emptyFlagValue binds a key to an empty value with the precedence of a set
+// flag. viper's AutomaticEnv ignores empty environment variables, so without
+// it `PV_ENTITY_LAST_POLLED=` would fall through to config.yaml or the flag
+// default.
+type emptyFlagValue string
+
+func (v emptyFlagValue) HasChanged() bool  { return true }
+func (v emptyFlagValue) Name() string      { return string(v) }
+func (emptyFlagValue) ValueString() string { return "" }
+func (emptyFlagValue) ValueType() string   { return "string" }

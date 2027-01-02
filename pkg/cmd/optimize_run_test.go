@@ -46,11 +46,13 @@ type optRunFakeHA struct {
 	// 500 W (load) / 0 kW (EV) at the chunk start.
 	historyFn    func(entity string, start, end time.Time) []homeassistant.HistoryPoint
 	historyCalls []optRunHistoryCall
+	stateCalls   []string
 }
 
 func (f *optRunFakeHA) State(_ context.Context, entity string) (homeassistant.State, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.stateCalls = append(f.stateCalls, entity)
 	if err := f.stateErr[entity]; err != nil {
 		return homeassistant.State{}, err
 	}
@@ -288,6 +290,125 @@ func TestRunOptimization_ProducesValidatedPlan(t *testing.T) {
 	assert.Len(t, res.Plan.Hours, optimize.DefaultMaxHours)
 	assert.Equal(t, 2, res.Grid.Dropped)
 	assert.True(t, e.cache.hasProfile(), "cold start builds the profile before solving")
+}
+
+// optRunTariff is a three-band tariff: cheap 09-15, peak 15-21.
+func optRunTariff() optimize.Tariff {
+	t := optimize.Tariff{Currency: "AUD"}
+	for h := range t.Buy {
+		t.Buy[h], t.Sell[h] = 0.24, 0.02
+		switch {
+		case h >= 9 && h < 15:
+			t.Buy[h] = 0.09
+		case h >= 15 && h < 21:
+			t.Buy[h], t.Sell[h] = 0.54, 0.10
+		}
+	}
+	return t
+}
+
+// With price_source static the prices come from the configured tariff: the
+// price entity is never read and the spot-price settings are not applied.
+func TestRunOptimization_StaticTariff(t *testing.T) {
+	e := newOptRunEnv(t)
+	tariff := optRunTariff()
+	e.cfg.PriceSource = optPriceSourceStatic
+	e.cfg.Tariff = tariff
+	e.cfg.Surcharge[12] = 1.5
+	e.ha.stateErr[optRunPriceEntity] = errors.New("the price entity must not be read")
+
+	res := e.run(context.Background())
+	require.Nil(t, res.Fallback, "unexpected fallback: %+v", res.Fallback)
+	assert.NotContains(t, e.ha.stateCalls, optRunPriceEntity)
+	assert.Equal(t, "AUD", res.Currency)
+	assert.False(t, res.TZMismatch)
+
+	// 48 tariff hours from 10:00, capped at the 36 h horizon.
+	require.Len(t, res.Plan.Hours, optimize.DefaultMaxHours)
+	assert.Equal(t, optPriceLookaheadHours-optimize.DefaultMaxHours, res.Grid.Dropped)
+	assert.True(t, res.Grid.Hours[0].Start.Equal(time.Date(2026, 10, 5, 10, 0, 0, 0, e.loc)))
+	for k, h := range res.Grid.Hours {
+		assert.Equal(t, tariff.Buy[h.HourOfDay], h.Buy, "buy of slot %d", k)
+		assert.Equal(t, tariff.Sell[h.HourOfDay], h.Sell, "sell of slot %d", k)
+	}
+	assert.InDelta(t, 0.09, res.PriceMin, 1e-9)
+	assert.InDelta(t, 0.54, res.PriceMax, 1e-9)
+
+	// The same inputs with the nordpool source read the price entity.
+	e.cfg.PriceSource = optPriceSourceNordpool
+	res = e.run(context.Background())
+	require.NotNil(t, res.Fallback)
+	assert.Contains(t, e.ha.stateCalls, optRunPriceEntity)
+}
+
+// The solver acts on the tariff: with no PV it charges in the cheap band and
+// covers the peak band from the battery.
+func TestRunOptimization_StaticTariff_Plan(t *testing.T) {
+	e := newOptRunEnv(t)
+	e.cfg.PriceSource = optPriceSourceStatic
+	e.cfg.Tariff = optRunTariff()
+	e.cfg.MinGain = 0.05
+	e.bat.soc = 10
+	for i := range e.fc.forecasts[0] {
+		e.fc.forecasts[0][i].PVEstimate = 0
+	}
+
+	res := e.run(context.Background())
+	require.Nil(t, res.Fallback, "unexpected fallback: %+v", res.Fallback)
+	charges := 0
+	for _, h := range res.Plan.Hours {
+		switch {
+		case h.Action == optimize.ActionCharge:
+			charges++
+			assert.Equal(t, 0.09, h.Buy, "charge at %s is outside the cheap band", h.Start)
+		case h.HourOfDay >= 15 && h.HourOfDay < 21:
+			assert.Equal(t, optimize.ActionSelfConsume, h.Action, "peak hour %s", h.Start)
+			assert.LessOrEqual(t, h.GridWh, 0.0, "peak hour %s imports", h.Start)
+		}
+	}
+	assert.Positive(t, charges)
+}
+
+// A static tariff needs Home Assistant only for the consumption history: when
+// it is down the run still plans, on the cached or the static profile.
+func TestRunOptimization_StaticTariff_HADown(t *testing.T) {
+	cases := map[string]struct {
+		err    error
+		reason optimize.Reason
+	}{
+		"unreachable": {errors.New("dial tcp 192.0.2.1:8123: connect: connection refused"), optimize.ReasonFallbackHAUnreachable},
+		"auth failed": {fmt.Errorf("GET /api/states: status 401: %w", homeassistant.ErrAuth), optimize.ReasonFallbackHAAuthFailed},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := newOptRunEnv(t)
+			e.cfg.PriceSource = optPriceSourceStatic
+			e.cfg.Tariff = optRunTariff()
+			warm := e.run(context.Background())
+			require.Nil(t, warm.Fallback)
+
+			for _, ent := range []string{optRunPriceEntity, optRunLoadEntity, optRunEVEntity} {
+				e.ha.stateErr[ent] = tc.err
+				e.ha.historyErr[ent] = tc.err
+			}
+			cached := e.run(context.Background())
+			require.Nil(t, cached.Fallback, "unexpected fallback: %+v", cached.Fallback)
+			assert.Equal(t, warm.Reasons, cached.Reasons)
+			assert.Equal(t, warm.Plan, cached.Plan)
+
+			e.cache = &profileCache{}
+			cold := e.run(context.Background())
+			require.Nil(t, cold.Fallback, "unexpected fallback: %+v", cold.Fallback)
+			assert.Contains(t, cold.Reasons, optimize.ReasonConsumptionStaticFallback)
+			assert.Len(t, cold.Plan.Hours, optimize.DefaultMaxHours)
+
+			// The nordpool source needs the price entity: the same outage is a fallback.
+			e.cfg.PriceSource = optPriceSourceNordpool
+			res := e.run(context.Background())
+			require.NotNil(t, res.Fallback)
+			assert.Equal(t, tc.reason, res.Fallback.Reason)
+		})
+	}
 }
 
 func TestRunOptimization_Deterministic(t *testing.T) {
@@ -819,4 +940,142 @@ func TestNewHAClientAndDeps(t *testing.T) {
 	c, err = newHAClient(OptimizeConfig{})
 	require.NoError(t, err)
 	assert.NotNil(t, c)
+}
+
+// T-0314 (AC-4, AC-7, AC-8): optimize mode with pv_source=ha_solcast maps the
+// HA forecast to the same 36 h slot energies as the Solcast shape, and a
+// missing or stale forecast to a degraded PV reason, never a fallback.
+func TestOptLoadPV_HASource_T0314(t *testing.T) {
+	now := pvTestNow(t)
+	loc := now.Location()
+	full := map[string]homeassistant.State{
+		pvTestToday:      pvTestState(t, pvTestToday),
+		pvTestTomorrow:   pvTestState(t, pvTestTomorrow),
+		pvTestLastPolled: pvTestState(t, pvTestLastPolled),
+	}
+	starts := make([]time.Time, optimize.DefaultMaxHours)
+	for i := range starts {
+		starts[i] = optSlot0(now, loc).Add(time.Duration(i) * time.Hour)
+	}
+	tomorrow := time.Date(2026, 10, 27, 0, 0, 0, 0, loc)
+
+	// Reference: the same half-hours in the Solcast API shape, through the
+	// unchanged optLoadPV/BucketPV path.
+	solcastPeriods, solcastReasons, _ := optLoadPV(context.Background(), &optRunFakeForecasts{
+		forecasts: [][]pw.Forecast{pvTestSolcastShape(t, "ha_solcast_today.json", "ha_solcast_tomorrow.json")},
+		meta:      pw.ForecastMeta{Sources: []pw.ForecastSourceMeta{{}}},
+	}, optRunCfg(loc), now)
+	require.Empty(t, solcastReasons)
+	wantPV, wantRs := optimize.BucketPV(solcastPeriods, starts)
+	require.Empty(t, wantRs, "the fixtures cover the whole 36 h grid")
+
+	// runFull runs the whole optimizer with the HA loader on a fake HA that
+	// serves prices, history and the given PV states.
+	runFull := func(t *testing.T, states map[string]homeassistant.State, errs map[string]error) optimizeResult {
+		t.Helper()
+		e := newOptRunEnv(t)
+		e.now = now
+		e.ha.states[optRunPriceEntity] = optRunPriceState(now, loc, nil, nil, 1)
+		for k, v := range states {
+			e.ha.states[k] = v
+		}
+		for k, v := range errs {
+			e.ha.stateErr[k] = v
+		}
+		deps := optimizeDeps{HA: e.ha, Forecasts: newHAForecastLoader(e.ha, pvTestEntities), Battery: e.bat}
+		return runOptimization(context.Background(), deps, e.cfg, now, &profileCache{})
+	}
+	assertNoFallback := func(t *testing.T, res optimizeResult) {
+		t.Helper()
+		assert.Nil(t, res.Fallback)
+		for _, r := range res.Reasons {
+			assert.NotContains(t, string(r), "optimizer_fallback_", "PV problems are degraded inputs, never a fallback")
+		}
+	}
+
+	t.Run("the run bounds the PV fingerprint by the price horizon", func(t *testing.T) {
+		e := newOptRunEnv(t)
+		e.now = now
+		e.ha.states[optRunPriceEntity] = optRunPriceState(now, loc, nil, nil, 1)
+		for k, v := range full {
+			e.ha.states[k] = v
+		}
+		l := newHAForecastLoader(e.ha, pvTestEntities)
+		res := runOptimization(context.Background(), optimizeDeps{HA: e.ha, Forecasts: l, Battery: e.bat}, e.cfg, now, &profileCache{})
+		assertNoFallback(t, res)
+		require.NotEmpty(t, res.Grid.Hours)
+		assert.True(t, l.until.Equal(res.Grid.Hours[len(res.Grid.Hours)-1].End), "until %v, grid end %v", l.until, res.Grid.Hours[len(res.Grid.Hours)-1].End)
+	})
+
+	t.Run("a: full forecast equals the Solcast-shaped slot energies", func(t *testing.T) {
+		pvTestObserveLogs(t)
+		periods, reasons, _ := optLoadPV(context.Background(), newHAForecastLoader(&pvTestStateReader{states: full}, pvTestEntities), optRunCfg(loc), now)
+		assert.Empty(t, reasons)
+		gotPV, rs := optimize.BucketPV(periods, starts)
+		assert.Empty(t, rs)
+		assert.InDeltaSlice(t, wantPV, gotPV, 1e-9)
+
+		res := runFull(t, full, nil)
+		assertNoFallback(t, res)
+		assert.False(t, optHasReason(res.Reasons, optimize.ReasonPVForecastMissing))
+		assert.False(t, optHasReason(res.Reasons, optimize.ReasonPVForecastStale))
+		require.Len(t, res.Grid.Hours, optimize.DefaultMaxHours)
+		for i, h := range res.Grid.Hours {
+			assert.InDelta(t, wantPV[i]*h.Fraction, h.PVWh, 1e-6, "slot %s", h.Start)
+		}
+	})
+
+	t.Run("b: tomorrow missing -> optimizer_pv_forecast_missing for tomorrow's slots", func(t *testing.T) {
+		pvTestObserveLogs(t)
+		errs := map[string]error{pvTestTomorrow: pvTestStatusErr(404)}
+		periods, reasons, _ := optLoadPV(context.Background(), newHAForecastLoader(&pvTestStateReader{states: full, errs: errs}, pvTestEntities), optRunCfg(loc), now)
+		assert.Empty(t, reasons, "one entity is enough for the source")
+		gotPV, rs := optimize.BucketPV(periods, starts)
+		assert.Equal(t, []optimize.Reason{optimize.ReasonPVForecastMissing}, rs)
+		for i, s := range starts {
+			if s.Before(tomorrow) {
+				assert.InDelta(t, wantPV[i], gotPV[i], 1e-9, "today's slot %s", s)
+			} else {
+				assert.Zero(t, gotPV[i], "tomorrow's slot %s counts as 0 Wh", s)
+			}
+		}
+
+		states := map[string]homeassistant.State{pvTestToday: full[pvTestToday], pvTestLastPolled: full[pvTestLastPolled]}
+		res := runFull(t, states, nil)
+		assertNoFallback(t, res)
+		assert.True(t, optHasReason(res.Reasons, optimize.ReasonPVForecastMissing))
+	})
+
+	t.Run("c: both missing -> optimizer_pv_forecast_missing, no periods", func(t *testing.T) {
+		pvTestObserveLogs(t)
+		errs := map[string]error{pvTestToday: pvTestStatusErr(502), pvTestTomorrow: pvTestStatusErr(404)}
+		periods, reasons, _ := optLoadPV(context.Background(), newHAForecastLoader(&pvTestStateReader{states: full, errs: errs}, pvTestEntities), optRunCfg(loc), now)
+		assert.Empty(t, periods)
+		assert.Equal(t, []optimize.Reason{optimize.ReasonPVForecastMissing}, reasons)
+
+		res := runFull(t, map[string]homeassistant.State{pvTestLastPolled: full[pvTestLastPolled]}, errs)
+		assertNoFallback(t, res)
+		assert.True(t, optHasReason(res.Reasons, optimize.ReasonPVForecastMissing))
+		for _, h := range res.Grid.Hours {
+			assert.Zero(t, h.PVWh)
+		}
+	})
+
+	t.Run("d: stale -> optimizer_pv_forecast_stale only", func(t *testing.T) {
+		pvTestObserveLogs(t)
+		stale := map[string]homeassistant.State{
+			pvTestToday:      full[pvTestToday],
+			pvTestTomorrow:   full[pvTestTomorrow],
+			pvTestLastPolled: {State: now.Add(-25 * time.Hour).Format(time.RFC3339)},
+		}
+		periods, reasons, lastPolled := optLoadPV(context.Background(), newHAForecastLoader(&pvTestStateReader{states: stale}, pvTestEntities), optRunCfg(loc), now)
+		assert.Empty(t, periods)
+		assert.Equal(t, []optimize.Reason{optimize.ReasonPVForecastStale}, reasons)
+		assert.False(t, lastPolled.IsZero())
+
+		res := runFull(t, stale, nil)
+		assertNoFallback(t, res)
+		assert.True(t, optHasReason(res.Reasons, optimize.ReasonPVForecastStale))
+		assert.False(t, optHasReason(res.Reasons, optimize.ReasonPVForecastMissing), "stale already explains the missing PV")
+	})
 }

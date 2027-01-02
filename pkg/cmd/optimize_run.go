@@ -68,7 +68,8 @@ type optimizeResult struct {
 	// reasonsWithOverride to insert an override code (paused / manual
 	// override) at its precedence position.
 	Reasons []optimize.Reason
-	// Currency is the price currency (e.g. "DKK"); empty when no price was read.
+	// Currency is the price currency (e.g. "DKK"); empty when no price was read
+	// or the fixed tariff has no currency.
 	Currency string
 	// StartSocPct is the SoC read at the start of the run; HasSoc tells whether
 	// it was read successfully.
@@ -82,6 +83,10 @@ type optimizeResult struct {
 	// TZMismatch is true when the price entries' offset differs from the local
 	// offset (S-008); the runner may surface it.
 	TZMismatch bool
+	// PVLastPolled is the HA Solcast integration's last poll time when the
+	// staleness check ran (pv_source=ha_solcast); zero otherwise. Used only
+	// by the `sbam optimize` PV row (UX §6.1).
+	PVLastPolled time.Time
 }
 
 // reason returns the highest-precedence reason (last_decision_reason).
@@ -205,13 +210,13 @@ func runOptimization(ctx context.Context, deps optimizeDeps, cfg OptimizeConfig,
 	if deps.HA == nil {
 		return optFail(res, optimize.ReasonFallbackHAUnreachable, optInputHAClient, errors.New("home assistant client not configured"))
 	}
-	prices, meta, reason, err := optReadPrices(ctx, deps.HA, cfg, now, loc)
-	res.Currency = meta.Currency
-	res.TZMismatch = meta.TZMismatch
+	prices, reason, err := optLoadPrices(ctx, deps.HA, cfg, now, loc)
+	res.Currency = prices.Currency
+	res.TZMismatch = prices.TZMismatch
 	if err != nil {
 		return optFail(res, reason, optInputPrice, err)
 	}
-	if meta.TZMismatch {
+	if prices.TZMismatch {
 		u.Log.Warnw("TZ mismatch", "detail", "price timestamps use a different UTC offset than the local zone; check the container TZ", "local_offset", optOffset(now, loc))
 	}
 
@@ -225,14 +230,24 @@ func runOptimization(ctx context.Context, deps optimizeDeps, cfg OptimizeConfig,
 	profile, degraded := cache.current(cfg, now)
 
 	// 4. PV forecast (always via the cache path).
-	periods, pvReasons := optLoadPV(ctx, deps.Forecasts, cfg, now)
+	if b, ok := deps.Forecasts.(pvHorizonBounder); ok && len(prices.Hours) > 0 {
+		// The plan horizon: the known prices, capped at DefaultMaxHours.
+		end := prices.Hours[len(prices.Hours)-1].Start.Add(time.Hour)
+		if capEnd := prices.Hours[0].Start.Add(time.Duration(optimize.DefaultMaxHours) * time.Hour); capEnd.Before(end) {
+			end = capEnd
+		}
+		b.boundHorizon(end)
+	}
+	periods, pvReasons, pvLastPolled := optLoadPV(ctx, deps.Forecasts, cfg, now)
+	res.PVLastPolled = pvLastPolled
 	degraded = append(degraded, pvReasons...)
 	pvStale := optHasReason(pvReasons, optimize.ReasonPVForecastStale)
 
 	// 5. Grid.
 	params := optParams(cfg)
 	grid, battery, gridReasons, err := optimize.BuildGrid(optimize.GridInput{
-		Prices:  prices,
+		Prices:  prices.Hours,
+		BuySell: prices.BuySell,
 		Profile: profile,
 		PV: func(slots []optimize.Hour) ([]float64, []optimize.Reason) {
 			starts := make([]time.Time, len(slots))
@@ -294,6 +309,28 @@ func optFail(res optimizeResult, reason optimize.Reason, input string, err error
 	res.Plan = optimize.Plan{}
 	res.Reasons = optSortReasons(append(res.Reasons, reason))
 	return res
+}
+
+// optPrices is the price input of one run; a nil BuySell derives buy and sell from the spot price.
+type optPrices struct {
+	Hours      []optimize.HourPrice
+	BuySell    func(optimize.Hour) (buy, sell float64)
+	Currency   string
+	TZMismatch bool
+}
+
+// optLoadPrices returns the prices of the configured source; only nordpool reads Home Assistant.
+func optLoadPrices(ctx context.Context, ha haClient, cfg OptimizeConfig, now time.Time, loc *time.Location) (optPrices, optimize.Reason, error) {
+	if cfg.PriceSource == optPriceSourceStatic {
+		t := cfg.Tariff
+		return optPrices{
+			Hours:    t.HourlyPrices(optSlot0(now, loc), loc, optPriceLookaheadHours),
+			BuySell:  t.BuySell,
+			Currency: t.Currency,
+		}, "", nil
+	}
+	hours, meta, reason, err := optReadPrices(ctx, ha, cfg, now, loc)
+	return optPrices{Hours: hours, Currency: meta.Currency, TZMismatch: meta.TZMismatch}, reason, err
 }
 
 // optReadPrices reads the price entity, checks its unit and currency, parses
@@ -516,24 +553,29 @@ func optFetchEntity(ctx context.Context, ha haClient, entity string, days int, n
 	return unit, samples, nil
 }
 
-// optLoadPV loads the Solcast forecasts via the cache path and converts them
-// to PV periods. Failures are degraded inputs, never a fallback.
-func optLoadPV(ctx context.Context, fl forecastLoader, cfg OptimizeConfig, now time.Time) ([]optimize.PVPeriod, []optimize.Reason) {
+// optLoadPV loads the PV forecasts (Solcast cache path or the HA Solcast
+// integration) and converts them to PV periods. Failures are degraded
+// inputs, never a fallback. lastPolled is the HA integration's last poll
+// time when known (zero otherwise).
+func optLoadPV(ctx context.Context, fl forecastLoader, cfg OptimizeConfig, now time.Time) (periods []optimize.PVPeriod, reasons []optimize.Reason, lastPolled time.Time) {
 	if fl == nil {
-		return nil, []optimize.Reason{optimize.ReasonPVForecastMissing}
+		return nil, []optimize.Reason{optimize.ReasonPVForecastMissing}, time.Time{}
 	}
 	forecasts, meta, err := fl.Load(ctx, cfg, now)
 	if err != nil {
 		u.Log.Warnw("optimizer degraded input", "reason", optimize.ReasonPVForecastMissing, "error", err)
-		return nil, []optimize.Reason{optimize.ReasonPVForecastMissing}
+		return nil, []optimize.Reason{optimize.ReasonPVForecastMissing}, time.Time{}
 	}
-	var reasons []optimize.Reason
+	for _, s := range meta.Sources {
+		if !s.LastPolled.IsZero() {
+			lastPolled = s.LastPolled
+		}
+	}
 	if meta.AnyStale() {
 		reasons = append(reasons, optimize.ReasonPVForecastStale)
 	} else if meta.AnyMissing() {
 		reasons = append(reasons, optimize.ReasonPVForecastMissing)
 	}
-	var periods []optimize.PVPeriod
 	dropped := 0
 	for _, list := range forecasts {
 		for _, f := range list {
@@ -548,7 +590,7 @@ func optLoadPV(ctx context.Context, fl forecastLoader, cfg OptimizeConfig, now t
 	if dropped > 0 {
 		u.Log.Debugw("solcast periods dropped", "count", dropped)
 	}
-	return periods, reasons
+	return periods, reasons, lastPolled
 }
 
 // optParams maps the configuration to solver parameters.
@@ -669,7 +711,8 @@ func optLogDegraded(rs []optimize.Reason) {
 	}
 }
 
-// optPriceFingerprint returns min/max/mean of the hourly spot prices (S-010).
+// optPriceFingerprint returns min/max/mean of the hourly spot prices, or of
+// the buy prices with a fixed tariff (S-010).
 func optPriceFingerprint(g optimize.Grid) (float64, float64, float64) {
 	if len(g.Hours) == 0 {
 		return 0, 0, 0
