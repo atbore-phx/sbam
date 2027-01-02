@@ -32,6 +32,7 @@ const (
 	maxSurcharge      = 10.0
 	minSellMargin     = -5.0
 	maxSellMargin     = 10.0
+	maxFeedInPrice    = 10.0
 	minBuyPrice       = -10.0 // spot [-5, 50] + surcharge [-5, 10]
 	maxBuyPrice       = 60.0
 	minSellPrice      = -15.0 // spot/(1+vat) - margin
@@ -58,7 +59,7 @@ func finiteAll(vals ...float64) bool {
 
 // ValidateParams checks the optimizer settings (AC-20, S-016).
 func ValidateParams(p Params) error {
-	if !finiteAll(p.Efficiency, p.MaxChargeW, p.MaxDischargeW, p.MinSocPct, p.VATRate, p.SellMargin, p.MinGain, p.WearCost) {
+	if !finiteAll(p.Efficiency, p.MaxChargeW, p.MaxDischargeW, p.MinSocPct, p.VATRate, p.SellMargin, p.FeedInPrice, p.MinGain, p.WearCost) {
 		return fmt.Errorf("%w: non-finite value", ErrInvalidParams)
 	}
 	switch {
@@ -74,6 +75,8 @@ func ValidateParams(p Params) error {
 		return fmt.Errorf("%w: VAT rate %v not in [0, 1]", ErrInvalidParams, p.VATRate)
 	case p.SellMargin < minSellMargin || p.SellMargin > maxSellMargin:
 		return fmt.Errorf("%w: sell margin %v not in [%v, %v]", ErrInvalidParams, p.SellMargin, minSellMargin, maxSellMargin)
+	case p.FeedInPrice < 0 || p.FeedInPrice > maxFeedInPrice:
+		return fmt.Errorf("%w: feed-in price %v not in [0, %v]", ErrInvalidParams, p.FeedInPrice, maxFeedInPrice)
 	case p.MinGain < 0 || p.MinGain > MaxMinGain:
 		return fmt.Errorf("%w: min gain %v not in [0, %v]", ErrInvalidParams, p.MinGain, MaxMinGain)
 	case p.WearCost < 0 || p.WearCost > MaxWearCost:

@@ -143,7 +143,11 @@ func BuildGrid(in GridInput) (Grid, Battery, []Reason, error) {
 	buySell := in.BuySell
 	if buySell == nil {
 		buySell = func(h Hour) (float64, float64) {
-			return BuySell(h.SpotInclVAT, h.HourOfDay, in.Params.Surcharge, in.Params.VATRate, in.Params.SellMargin)
+			buy, sell := BuySell(h.SpotInclVAT, h.HourOfDay, in.Params.Surcharge, in.Params.VATRate, in.Params.SellMargin)
+			if in.Params.FeedInPrice > 0 {
+				sell = in.Params.FeedInPrice
+			}
+			return buy, sell
 		}
 	}
 	sumBuy := 0.0

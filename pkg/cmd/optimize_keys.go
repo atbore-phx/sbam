@@ -62,6 +62,7 @@ var optKeySpecs = func() []optKeySpec {
 		{"purchase_surcharge", "opt_purchase_surcharge", "", true},
 		{"vat_rate", "opt_vat_rate", "", true},
 		{"sell_margin", "opt_sell_margin", "", true},
+		{"feed_in_price", "opt_feed_in_price", "", false},
 		{"min_gain", "opt_min_gain", "", true},
 		{"wear_cost", "opt_wear_cost", "", true},
 		{"battery_efficiency", "opt_battery_efficiency", "", true},

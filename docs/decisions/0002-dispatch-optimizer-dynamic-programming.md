@@ -47,6 +47,7 @@ We will implement a **backward dynamic program (DP) over discretized usable stor
 - **Labelling.** The chosen `ΔE` maps back to exactly one action and a rate (charge rate = `ΔE/η/f`, discharge rate = `−ΔE/f`, where `f` is the fraction of the hour remaining).
 - **Terminal value:** `V_T(E) = −η · mean(buy over horizon) · E/1000` (AC-10).
 - **Determinism and tie-breaking:**
+  - with a fixed feed-in price (`opt_feed_in_price > 0`), `standby` for `s ≥ 0` and all `discharge` targets are left out: export pays the same in every hour, so they could only win on state rounding;
   - Candidates are evaluated in a fixed order: `self_consume`, then `hold`/`standby`, then charge targets nearest-first, then discharge targets nearest-first.
   - A candidate replaces the incumbent only if it is cheaper by more than `1e-9`.
   - On ties, the least intrusive action wins.

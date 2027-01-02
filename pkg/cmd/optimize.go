@@ -365,8 +365,11 @@ func optCLIPriceSource(cfg OptimizeConfig, currency string) string {
 	if cfg.PriceSource == optPriceSourceStatic {
 		return fmt.Sprintf("static tariff (%s/kWh, incl. tax)", optCLICurrency(currency))
 	}
-	return fmt.Sprintf("%s (%s/kWh, incl. VAT)  VAT %.2f  sell margin %.2f",
-		cfg.PriceEntity, optCLICurrency(currency), cfg.VATRate, cfg.SellMargin)
+	sellTerms := fmt.Sprintf("VAT %.2f  sell margin %.2f", cfg.VATRate, cfg.SellMargin)
+	if cfg.FeedInPrice > 0 { // replaces VAT and margin in the sell price
+		sellTerms = "feed-in price " + optCLINum(cfg.FeedInPrice)
+	}
+	return fmt.Sprintf("%s (%s/kWh, incl. VAT)  %s", cfg.PriceEntity, optCLICurrency(currency), sellTerms)
 }
 
 func optCLICurrency(c string) string {

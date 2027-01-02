@@ -42,6 +42,7 @@ sell[h] = spot_incl_vat[h] / (1 + optimizer.vat_rate) - optimizer.sell_margin
 
 - The surcharges (grid tariff, taxes, supplier fee) are entered **incl. VAT**, one value per hour of the day.
 - The sell price is the spot price without VAT, minus your supplier's margin. It may be negative.
+- **Fixed feed-in price.** If you are paid the same amount for every exported kWh, set `optimizer.feed_in_price`. Then `sell[h] = optimizer.feed_in_price` for every hour, and `optimizer.vat_rate` and `optimizer.sell_margin` are not used. Exporting earlier or later then pays the same, so the plan never uses `standby` or `discharge`: surplus PV charges the battery first, and only what it cannot store is exported.
 
 **Example.** Spot 2.00 DKK/kWh incl. VAT at 18:00, surcharge for hour 18 = 2.04, `optimizer.vat_rate` = 0.25, `optimizer.sell_margin` = 0.05:
 `buy = 2.00 + 2.04 = 4.04` and `sell = 2.00 / 1.25 - 0.05 = 1.55`.
@@ -58,7 +59,7 @@ sell[h] = optimizer.static.sell_price[hour_of_day(h)]
 - Both lists hold exactly 24 values in currency/kWh, first value = 00:00–01:00, each between `-5` and `50`. Enter the buy price as you pay it (incl. tax) and the sell price as you are paid for exports. sbam logs a warning when the sell list is on average higher than the buy list, because the two are then most likely swapped.
 - The hours are local time of the sbam process. The add-on runs in the Home Assistant time zone. With Docker or the binary, set the `TZ` environment variable (for example `TZ=Australia/Perth`) when the process does not run in your time zone. The startup log line `optimize mode active` shows the offset in use as `utc_offset`.
 - The same 24 values apply to every day. A tariff that differs between weekdays and weekends is not supported.
-- No price sensor is read. `optimizer.price_entity`, `optimizer.vat_rate`, `optimizer.sell_margin` and `optimizer.purchase_surcharge` are not used; sbam logs a warning at startup when the sell margin or a surcharge is set. The VAT rate, sell margin and surcharge must still hold valid values.
+- No price sensor is read. `optimizer.price_entity`, `optimizer.vat_rate`, `optimizer.sell_margin`, `optimizer.feed_in_price` and `optimizer.purchase_surcharge` are not used; sbam logs a warning at startup when the sell margin, feed-in price or a surcharge is set. The VAT rate, sell margin, feed-in price and surcharge must still hold valid values.
 - Home Assistant is only needed for the consumption history (`optimizer.consumption_entity`). When it cannot be reached or rejects the token, sbam keeps planning: with the last consumption profile for up to 26 hours, then with `pw_consumption / 24` for every hour and the reason `optimizer_consumption_static_fallback`. The warning `consumption profile build failed` in the log has the cause.
 - Every hour has a price, so the horizon is always the full 36 hours.
 - `optimizer.static.currency` is optional (for example `AUD`). It is the unit of the expected cost in the `sbam optimize` output and of the Expected Cost sensor in Home Assistant.
@@ -168,7 +169,7 @@ Two existing options matter in optimize mode:
 2. Set `scheduler_mode` to `optimize`.
 3. Fill in `optimizer.price_entity` and `optimizer.consumption_entity`, and optionally `optimizer.ev_entity`.
 4. Paste the 24 hourly surcharges into `optimizer.purchase_surcharge` as one line, for example `0.52,0.52,0.52,0.52,0.52,0.52,0.78,0.78,0.78,0.78,0.78,0.78,0.78,0.78,0.78,0.78,0.78,2.04,2.04,2.04,2.04,0.78,0.78,0.78`.
-5. Check `optimizer.vat_rate`, `optimizer.sell_margin` and the battery values.
+5. Check `optimizer.vat_rate`, `optimizer.sell_margin` (or `optimizer.feed_in_price`) and the battery values.
 6. Leave `optimizer.dry_run` on.
 7. Optional: to use the dampened forecast from the Home Assistant Solcast integration, set `pv_source` to `ha_solcast` ([prerequisites](prerequisites.md#option-b-home-assistant-solcast-integration)).
 8. Save and restart the add-on.

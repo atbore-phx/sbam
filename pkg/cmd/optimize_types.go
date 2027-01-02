@@ -30,6 +30,7 @@ type OptimizeConfig struct {
 	MinSocPct      float64
 	VATRate        float64
 	SellMargin     float64
+	FeedInPrice    float64 // opt_feed_in_price, fixed sell price per kWh; 0 disables
 	MinGain        float64 // opt_min_gain, currency per hour (AC-11b)
 	WearCost       float64 // opt_wear_cost, currency per kWh moved by a forced charge or discharge (AC-11b)
 	Surcharge      [24]float64

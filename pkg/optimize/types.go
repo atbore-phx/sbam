@@ -74,6 +74,7 @@ type Params struct {
 	MinSocPct     float64
 	VATRate       float64
 	SellMargin    float64     // per kWh incl. VAT, subtracted from the ex-VAT spot
+	FeedInPrice   float64     // fixed sell price per kWh; replaces the spot-based one and rules out standby and discharge, 0 disables
 	Surcharge     [24]float64 // per kWh incl. VAT, indexed by local hour of day
 	MinGain       float64     // per hour: a charge or discharge must beat self_consume by at least this, hold/standby by a tenth (AC-11b); 0 disables
 	WearCost      float64     // per kWh a charge or discharge moves beyond self_consume (AC-11b); 0 disables
