@@ -252,7 +252,8 @@ configuration:
           Fixed amount in currency/kWh you are paid for exported power. Replaces
           the spot-based sell price; VAT rate and sell margin are then not used
           for selling, and surplus PV always charges the battery before it is
-          exported. 0 to 10; 0 disables it.
+          exported. Not used when the price source is static. 0 to 10; 0
+          disables it.
       min_gain:
         name: Minimum gain per hour
         description: >-
