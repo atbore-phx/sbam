@@ -54,7 +54,7 @@ func (r *Runner) reserveRisk(now time.Time, active *pw.Window, targetWh, battWh,
 func (r *Runner) untilSolarReserve(now time.Time, w pw.Window, capacityMax float64, sites []pw.Forecasts) float64 {
 	static := r.cfg.PWBattReserve
 	if len(sites) == 0 {
-		u.Log.Warn("reserve_horizon until_solar: no forecast available, using pw_batt_reserve")
+		u.Log.Warn("reserve_horizon until_solar: no complete forecast available, using pw_batt_reserve")
 		return static
 	}
 	windowEnd, err := nextClockAt(now, w.End)

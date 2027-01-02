@@ -418,6 +418,67 @@ func TestBindFlags_T0126_DryRunPrecedence(t *testing.T) {
 	})
 }
 
+// The static tariff keys, nested in the static: map, honour flag > env >
+// yaml, both in viper and in loadOptimizeConfig.
+func TestBindFlags_StaticTariffPrecedence(t *testing.T) {
+	prices := func(v string) string { return strings.TrimSuffix(strings.Repeat(v+",", 24), ",") }
+	cases := []struct {
+		name            string
+		yaml, env, flag bool
+		wantBuy         float64
+		wantCurrency    string
+	}{
+		{name: "yaml", yaml: true, wantBuy: 0.1, wantCurrency: "AUD"},
+		{name: "env beats yaml", yaml: true, env: true, wantBuy: 0.2, wantCurrency: "NZD"},
+		{name: "flag beats env", yaml: true, env: true, flag: true, wantBuy: 0.3, wantCurrency: "EUR"},
+		{name: "env only", env: true, wantBuy: 0.2, wantCurrency: "NZD"},
+		{name: "flag only", flag: true, wantBuy: 0.3, wantCurrency: "EUR"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resetViper(t)
+			if tc.yaml {
+				writeConfig(t, "optimizer:\n  price_source: static\n  static:\n    buy_price: \""+prices("0.1")+"\"\n    sell_price: ["+prices("0.01")+"]\n    currency: AUD\n")
+			}
+			if tc.env {
+				t.Setenv("OPTIMIZER_PRICE_SOURCE", "static")
+				t.Setenv("OPTIMIZER_STATIC_BUY_PRICE", prices("0.2"))
+				t.Setenv("OPTIMIZER_STATIC_SELL_PRICE", prices("0.02"))
+				t.Setenv("OPTIMIZER_STATIC_CURRENCY", "NZD")
+			}
+			c := newOptimizeFlagCmd()
+			if tc.flag {
+				require.NoError(t, c.Flags().Set("opt_price_source", "static"))
+				require.NoError(t, c.Flags().Set("opt_static_buy_price", prices("0.3")))
+				require.NoError(t, c.Flags().Set("opt_static_sell_price", prices("0.03")))
+				require.NoError(t, c.Flags().Set("opt_static_currency", "EUR"))
+			}
+			require.NoError(t, bindFlags(c))
+
+			cfg, warnings := optLoadWith(t, func(string) string { return "" })
+			assert.Empty(t, warnings)
+			assert.Equal(t, optPriceSourceStatic, cfg.PriceSource)
+			assert.Equal(t, tc.wantBuy, cfg.Tariff.Buy[7])
+			assert.Equal(t, tc.wantBuy/10, cfg.Tariff.Sell[7])
+			assert.Equal(t, tc.wantCurrency, cfg.Tariff.Currency)
+		})
+	}
+
+	// The tariff keys were added after the flat layout: neither a flat config
+	// key nor an OPT_* variable sets them.
+	t.Run("no flat key or OPT_ alias", func(t *testing.T) {
+		resetViper(t)
+		writeConfig(t, "opt_price_source: static\nopt_static_buy_price: \""+prices("0.1")+"\"\n")
+		t.Setenv("OPT_PRICE_SOURCE", "static")
+		t.Setenv("OPT_STATIC_SELL_PRICE", prices("0.02"))
+		require.NoError(t, bindFlags(newOptimizeFlagCmd()))
+		cfg, warnings := optLoadWith(t, os.Getenv)
+		assert.Empty(t, warnings)
+		assert.Equal(t, optPriceSourceNordpool, cfg.PriceSource)
+		assert.Equal(t, [24]float64{}, cfg.Tariff.Buy)
+	})
+}
+
 // optLoadWith loads the optimize config with the required keys set and the
 // given getenv.
 func optLoadWith(t *testing.T, getenv func(string) string) (OptimizeConfig, []string) {
@@ -509,5 +570,105 @@ func TestOptimizerGroup_FlagsBindNestedKeys(t *testing.T) {
 		f := c.Flags().Lookup(spec.flag)
 		require.NotNil(t, f, spec.flag)
 		assert.Equal(t, []string{spec.key}, f.Annotations[flagAnnotationViperKey], spec.flag)
+	}
+}
+
+// T-0322 (AC-11): flag > env > yaml > default for the four pv_* keys on
+// schedule, estimate and optimize; estimate also takes --ha_url/--ha_token.
+func TestPrecedence_PVSource_T0322(t *testing.T) {
+	keys := []struct {
+		key, env, def, yaml, envVal, flag string
+	}{
+		{keyPVSource, "PV_SOURCE", defPVSource, "ha_solcast", "solcast_api", "ha_solcast"},
+		{keyPVEntityToday, "PV_ENTITY_TODAY", defPVEntityToday, "sensor.yaml_today", "sensor.env_today", "sensor.flag_today"},
+		{keyPVEntityTomorrow, "PV_ENTITY_TOMORROW", defPVEntityTomorrow, "sensor.yaml_tomorrow", "sensor.env_tomorrow", "sensor.flag_tomorrow"},
+		{keyPVEntityLastPolled, "PV_ENTITY_LAST_POLLED", defPVEntityLastPolled, "sensor.yaml_polled", "sensor.env_polled", ""},
+	}
+	layers := []struct {
+		name            string
+		yaml, env, flag bool
+		pick            func(def, yaml, env, flag string) string
+	}{
+		{"default", false, false, false, func(d, _, _, _ string) string { return d }},
+		{"yaml beats default", true, false, false, func(_, y, _, _ string) string { return y }},
+		{"env beats yaml", true, true, false, func(_, _, e, _ string) string { return e }},
+		{"flag beats env", true, true, true, func(_, _, _, f string) string { return f }},
+	}
+	for _, c := range []*cobra.Command{scdCmd, estCmd, optCmd} {
+		for _, l := range layers {
+			t.Run(c.Name()+"/"+l.name, func(t *testing.T) {
+				resetViper(t)
+				t.Cleanup(func() { pvPrecedenceResetFlags(c) })
+				var yaml strings.Builder
+				for _, k := range keys {
+					if l.yaml {
+						yaml.WriteString(k.key + ": " + k.yaml + "\n")
+					}
+					if l.env {
+						t.Setenv(k.env, k.envVal)
+					}
+					if l.flag {
+						require.NoError(t, c.Flags().Set(k.key, k.flag))
+					}
+				}
+				if l.yaml {
+					writeConfig(t, yaml.String())
+				}
+				require.NoError(t, bindFlags(c))
+				for _, k := range keys {
+					assert.Equal(t, l.pick(k.def, k.yaml, k.envVal, k.flag), viper.GetString(k.key), k.key)
+				}
+			})
+		}
+	}
+
+	t.Run("estimate takes ha_url/ha_token but no opt_* flags", func(t *testing.T) {
+		haURL, haToken := estCmd.Flags().Lookup("ha_url"), estCmd.Flags().Lookup("ha_token")
+		require.NotNil(t, haURL)
+		require.NotNil(t, haToken)
+		assert.Nil(t, estCmd.Flags().Lookup("opt_price_entity"))
+		assert.Equal(t, helpHAURL, haURL.Usage)
+		assert.Equal(t, helpHAToken, haToken.Usage)
+		assert.Equal(t, []string{keyHAURL}, haURL.Annotations[flagAnnotationViperKey], "bound to the nested key")
+		assert.Equal(t, []string{keyHAToken}, haToken.Annotations[flagAnnotationViperKey], "bound to the nested key")
+	})
+}
+
+// pvPrecedenceResetFlags restores the pv_* flags of a shared command.
+func pvPrecedenceResetFlags(c *cobra.Command) {
+	for _, k := range []string{keyPVSource, keyPVEntityToday, keyPVEntityTomorrow, keyPVEntityLastPolled} {
+		f := c.Flags().Lookup(k)
+		_ = f.Value.Set(f.DefValue)
+		f.Changed = false
+	}
+}
+
+// An explicitly empty PV_ENTITY_* variable beats config.yaml and the default:
+// it disables the last-poll check and fails the required keys.
+func TestPrecedence_PVEntityEmptyEnv(t *testing.T) {
+	for _, c := range []*cobra.Command{scdCmd, estCmd, optCmd} {
+		t.Run(c.Name()+"/empty env beats yaml and default", func(t *testing.T) {
+			resetViper(t)
+			t.Cleanup(func() { pvPrecedenceResetFlags(c) })
+			writeConfig(t, "pv_source: ha_solcast\npv_entity_today: sensor.yaml_today\npv_entity_last_polled: sensor.yaml_polled\n")
+			t.Setenv("PV_ENTITY_TODAY", "")
+			t.Setenv("PV_ENTITY_TOMORROW", "")
+			t.Setenv("PV_ENTITY_LAST_POLLED", "")
+			require.NoError(t, bindFlags(c))
+
+			cfg, problems, _ := loadPVSourceConfig(optCfgNoEnv, false)
+			assert.Empty(t, cfg.Entities.LastPolled)
+			require.Len(t, problems, 2)
+			assert.Contains(t, problems[0], "pv_entity_today: required")
+			assert.Contains(t, problems[1], "pv_entity_tomorrow: required")
+		})
+		t.Run(c.Name()+"/flag beats empty env", func(t *testing.T) {
+			resetViper(t)
+			t.Cleanup(func() { pvPrecedenceResetFlags(c) })
+			t.Setenv("PV_ENTITY_LAST_POLLED", "")
+			require.NoError(t, c.Flags().Set(keyPVEntityLastPolled, "sensor.flag_polled"))
+			require.NoError(t, bindFlags(c))
+			assert.Equal(t, "sensor.flag_polled", viper.GetString(keyPVEntityLastPolled))
+		})
 	}
 }

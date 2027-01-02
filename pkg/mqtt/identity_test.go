@@ -17,6 +17,7 @@ func TestMain(m *testing.M) {
 	if err == nil {
 		identityFilePath = filepath.Join(dir, "mqtt_device_id")
 	}
+	installSwappableLogger()
 	code := m.Run()
 	if err == nil {
 		os.RemoveAll(dir)

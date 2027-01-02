@@ -1,6 +1,6 @@
 # Cost-optimized Dispatch
 
-`scheduler_mode: optimize` replaces fixed charge windows with an hourly plan that minimizes the expected electricity cost. Every hour, sbam reads spot prices and household consumption history from Home Assistant, combines them with the Solcast forecast and the battery's state of charge, and decides what the battery should do in the current hour.
+`scheduler_mode: optimize` replaces fixed charge windows with an hourly plan that minimizes the expected electricity cost. Every hour, sbam reads spot prices (or a [fixed tariff](#fixed-time-of-use-tariffs)) and household consumption history from Home Assistant, combines them with the Solcast forecast and the battery's state of charge, and decides what the battery should do in the current hour.
 
 !!! warning "Dry run is the default"
     `optimizer.dry_run` defaults to `true` on every deployment target. In dry run, sbam computes and publishes the plan but writes nothing to the inverter. Keep it that way until you have compared the plan with reality for a few days and worked through the [hardware checklist](#before-going-live).
@@ -14,18 +14,18 @@ Existing `crontab` and `windows` installations are not affected. The optimizer r
 ### Receding horizon
 
 - sbam runs the optimizer once at startup and then at every full hour (`xx:00:00`).
-- Each run plans from the current hour to the last hour that has a price, capped at **36 hours**. Before tomorrow's prices are published (normally around 13:00), the horizon ends at midnight. After that, it reaches midnight tomorrow.
+- Each run plans from the current hour to the last hour that has a price, capped at **36 hours**. With Nordpool prices, the horizon ends at midnight until tomorrow's prices are published (normally around 13:00). After that, it reaches midnight tomorrow. With a [fixed tariff](#fixed-time-of-use-tariffs) every hour has a price, so the horizon is always 36 hours.
 - Only the first hour of the plan is applied. The next hour, sbam plans again with fresh prices, SoC and forecast. This is called a receding horizon.
 - The first hour is scaled to the time left in it, so a run at 14:20 plans 40 minutes for the 14:00 slot.
-- Hours follow local time. On DST days the plan has 23 or 25 hourly slots, and each slot uses the surcharge for its own local hour.
+- Hours follow local time. A DST day has 23 or 25 hourly slots, and each slot uses the surcharge (with a fixed tariff, the buy and sell price) of its own local hour.
 
 ### Inputs
 
 | Input | Source | Used for |
 |-------|--------|----------|
-| Spot price per hour, incl. VAT | Price sensor in Home Assistant (`optimizer.price_entity`), for example Nordpool or an [OMIE template sensor](#omie-prices). Quarter-hour prices are averaged per hour. | Buy and sell price |
+| Spot price per hour, incl. VAT | Price sensor in Home Assistant (`optimizer.price_entity`), for example Nordpool or an [OMIE template sensor](#omie-prices). Quarter-hour prices are averaged per hour. With `optimizer.price_source: static`, a [fixed tariff](#fixed-time-of-use-tariffs) from the configuration instead. | Buy and sell price |
 | Household consumption profile | 10 days (`optimizer.history_days`) of history of the load power sensor (`optimizer.consumption_entity`), minus the EV charger (`optimizer.ev_entity`, optional) | Expected consumption per hour of day |
-| PV forecast | Solcast, always through the forecast cache (`cache_file_prefix`, `cache_time`). After Solcast reports its daily limit as exceeded, sbam stops asking until the limit resets at 00:00 UTC and uses the cache; the log says so once at Info | Expected PV production per hour |
+| PV forecast | With `pv_source: solcast_api` (default): Solcast, always through the forecast cache (`cache_file_prefix`, `cache_time`). After Solcast reports its daily limit as exceeded, sbam stops asking until the limit resets at 00:00 UTC and uses the cache; the log says so once at Info. With `pv_source: ha_solcast`: the HA Solcast integration's `detailedForecast` (today and tomorrow entities), read every run without a cache; see [PV Forecast](configuration.md#pv-forecast) | Expected PV production per hour |
 | Battery SoC and capacity | Fronius Solar API | Starting energy |
 | Battery model | `optimizer.battery_efficiency`, `optimizer.max_charge_rate_w`, `optimizer.max_discharge_rate_w`, `optimizer.min_soc_pct` | Limits and losses |
 
@@ -46,13 +46,48 @@ sell[h] = spot_incl_vat[h] / (1 + optimizer.vat_rate) - optimizer.sell_margin
 **Example.** Spot 2.00 DKK/kWh incl. VAT at 18:00, surcharge for hour 18 = 2.04, `optimizer.vat_rate` = 0.25, `optimizer.sell_margin` = 0.05:
 `buy = 2.00 + 2.04 = 4.04` and `sell = 2.00 / 1.25 - 0.05 = 1.55`.
 
+### Fixed time-of-use tariffs (`optimizer.price_source: static`) { #fixed-time-of-use-tariffs }
+
+Some contracts have no spot price: the buy price and the feed-in price are fixed per time of day. For these, set `optimizer.price_source` to `static` and enter both prices as 24 hourly values in the `optimizer.static` map. For every hour `h`:
+
+```
+buy[h]  = optimizer.static.buy_price[hour_of_day(h)]
+sell[h] = optimizer.static.sell_price[hour_of_day(h)]
+```
+
+- Both lists hold exactly 24 values in currency/kWh, first value = 00:00–01:00, each between `-5` and `50`. Enter the buy price as you pay it (incl. tax) and the sell price as you are paid for exports. sbam logs a warning when the sell list is on average higher than the buy list, because the two are then most likely swapped.
+- The hours are local time of the sbam process. The add-on runs in the Home Assistant time zone. With Docker or the binary, set the `TZ` environment variable (for example `TZ=Australia/Perth`) when the process does not run in your time zone. The startup log line `optimize mode active` shows the offset in use as `utc_offset`.
+- The same 24 values apply to every day. A tariff that differs between weekdays and weekends is not supported.
+- No price sensor is read. `optimizer.price_entity`, `optimizer.vat_rate`, `optimizer.sell_margin` and `optimizer.purchase_surcharge` are not used; sbam logs a warning at startup when the sell margin or a surcharge is set. The VAT rate, sell margin and surcharge must still hold valid values.
+- Home Assistant is only needed for the consumption history (`optimizer.consumption_entity`). When it cannot be reached or rejects the token, sbam keeps planning: with the last consumption profile for up to 26 hours, then with `pw_consumption / 24` for every hour and the reason `optimizer_consumption_static_fallback`. The warning `consumption profile build failed` in the log has the cause.
+- Every hour has a price, so the horizon is always the full 36 hours.
+- `optimizer.static.currency` is optional (for example `AUD`). It is the unit of the expected cost in the `sbam optimize` output and of the Expected Cost sensor in Home Assistant.
+- `optimizer.min_gain` is what an hour of `charge` or `discharge` must save in total, not a price per kWh ([details](#minimum-gain-and-wear-cost)). That saving is roughly the kWh moved in the hour × the price difference, minus the conversion losses. With prices well below 1 per kWh, the default of `0.5` can still allow a full-power charge before an expensive peak, but hours that save less are not charged or discharged. Lower it (for example `0.05`) to act on those too.
+
+**Example.** Synergy Midday Saver (Western Australia): cheap from 09:00 to 15:00, peak from 15:00 to 21:00, with a higher feed-in price in the peak band.
+
+```yaml
+scheduler_mode: optimize
+optimizer:
+  price_source: static
+  static:
+    buy_price: "0.236916,0.236916,0.236916,0.236916,0.236916,0.236916,0.236916,0.236916,0.236916,0.086151,0.086151,0.086151,0.086151,0.086151,0.086151,0.538446,0.538446,0.538446,0.538446,0.538446,0.538446,0.236916,0.236916,0.236916"
+    sell_price: "0.02,0.02,0.02,0.02,0.02,0.02,0.02,0.02,0.02,0.02,0.02,0.02,0.02,0.02,0.02,0.10,0.10,0.10,0.10,0.10,0.10,0.02,0.02,0.02"
+    currency: AUD
+  consumption_entity: sensor.solarnet_power_load_consumed
+  min_gain: 0.05
+  dry_run: true
+```
+
+In `config.yaml` both prices can also be YAML lists of 24 numbers. The CLI flags are `--opt_price_source`, `--opt_static_buy_price`, `--opt_static_sell_price` and `--opt_static_currency`; the environment variables are `OPTIMIZER_PRICE_SOURCE` and `OPTIMIZER_STATIC_BUY_PRICE`, `OPTIMIZER_STATIC_SELL_PRICE`, `OPTIMIZER_STATIC_CURRENCY`.
+
 ### Efficiency
 
 `optimizer.battery_efficiency` (η) is the round-trip efficiency. sbam splits the loss evenly between charging and discharging: storing ΔE Wh draws ΔE / √η Wh from the grid or PV, and delivering X Wh to the house or grid takes X / √η Wh from the battery. With η = 0.83 that is about 9 % each way, which matches what a Gen24 with a typical battery shows in the `plan check` log. Grid-charging still only pays off when a later price is higher than the current price divided by η: with η = 0.83, a buy price of 1.00 now only beats a later price above 1.20.
 
 ### Terminal value
 
-Energy still in the battery at the end of the horizon is valued at `η × mean(buy prices in the horizon)` per kWh. Without that, a short horizon (before tomorrow's prices arrive) would make the plan empty the battery just because the horizon ends.
+Energy still in the battery at the end of the horizon is valued at `η × mean(buy prices in the horizon)` per kWh. Without that, the plan would empty the battery just because the horizon ends, most of all when the horizon is short (with Nordpool, before tomorrow's prices arrive).
 
 The expected cost reported by sbam is:
 
@@ -75,7 +110,7 @@ A forced action is only worth a register write if it has a purpose. sbam therefo
 | `charge`, `discharge` | `optimizer.min_gain` per hour + `optimizer.wear_cost` × the kWh moved into or out of the battery beyond what self-consumption would move |
 | `hold`, `standby` | a tenth of `optimizer.min_gain` per hour |
 
-`optimizer.min_gain` defaults to 0.50 per hour and `optimizer.wear_cost` to 0 (off); both are in the price sensor's currency. A wear cost of around 0.15 DKK/kWh is a reasonable start for a home battery.
+`optimizer.min_gain` defaults to 0.50 per hour and `optimizer.wear_cost` to 0 (off); both are in the currency of the prices (the price sensor's, or that of your fixed tariff). A wear cost of around 0.15 DKK/kWh is a reasonable start for a home battery.
 
 - A discharge that would only export a few dozen Wh for a few øre stays `self_consume`, and the reason reads `optimizer_self_consume_no_gain`.
 - Charging at night for an evening peak, which saves several DKK, still happens.
@@ -120,7 +155,7 @@ With `optimizer.ev_entity` set, sbam reads the EV power every 60 seconds. When t
 
 ## Setup
 
-Check the [prerequisites](prerequisites.md#cost-optimizer-prerequisites) first: you need a price sensor (the Nordpool integration, or [OMIE](#omie-prices) in Spain and Portugal), a household load power sensor, enough recorder history, and access to the Home Assistant API.
+Check the [prerequisites](prerequisites.md#cost-optimizer-prerequisites) first: you need a price sensor (the Nordpool integration, or [OMIE](#omie-prices) in Spain and Portugal; not for a [fixed tariff](#fixed-time-of-use-tariffs)), a household load power sensor, enough recorder history, and access to the Home Assistant API.
 
 Two existing options matter in optimize mode:
 
@@ -135,7 +170,10 @@ Two existing options matter in optimize mode:
 4. Paste the 24 hourly surcharges into `optimizer.purchase_surcharge` as one line, for example `0.52,0.52,0.52,0.52,0.52,0.52,0.78,0.78,0.78,0.78,0.78,0.78,0.78,0.78,0.78,0.78,0.78,2.04,2.04,2.04,2.04,0.78,0.78,0.78`.
 5. Check `optimizer.vat_rate`, `optimizer.sell_margin` and the battery values.
 6. Leave `optimizer.dry_run` on.
-7. Save and restart the add-on.
+7. Optional: to use the dampened forecast from the Home Assistant Solcast integration, set `pv_source` to `ha_solcast` ([prerequisites](prerequisites.md#option-b-home-assistant-solcast-integration)).
+8. Save and restart the add-on.
+
+With a [fixed tariff](#fixed-time-of-use-tariffs), set `optimizer.price_source` to `static` and fill in the buy and sell price under `optimizer.static` instead of the price sensor, surcharges, VAT rate and sell margin (steps 3 to 5).
 
 No HA URL or token is needed. The add-on uses the Supervisor token through `homeassistant_api`. `optimizer.ha_url` and `optimizer.ha_token` are hidden optional options; set them only to use a different Home Assistant instance.
 
@@ -154,12 +192,14 @@ export OPTIMIZER_PURCHASE_SURCHARGE="0.52,0.52,0.52,0.52,0.52,0.52,0.78,0.78,0.7
 sbam schedule
 ```
 
+Optional: to use the dampened forecast from the Home Assistant Solcast integration instead of downloading from Solcast, add `export PV_SOURCE=ha_solcast` (and `PV_ENTITY_*` if your entity IDs are not the English defaults). `URL` and `APIKEY` are then not needed.
+
 In `config.yaml` the surcharges can also be a YAML list:
 
 ```yaml
 scheduler_mode: optimize
 optimizer:
-  optimizer.ha_url: "http://homeassistant.local:8123"
+  ha_url: "http://homeassistant.local:8123"
   price_entity: sensor.nordpool_kwh_dk2_dkk_3_10_025
   consumption_entity: sensor.solarnet_power_load_consumed
   purchase_surcharge: [0.52, 0.52, 0.52, 0.52, 0.52, 0.52, 0.78, 0.78, 0.78, 0.78, 0.78, 0.78,
@@ -171,7 +211,7 @@ optimizer:
 
 ### OMIE prices (Spain and Portugal) { #omie-prices }
 
-`optimizer.price_entity` does not have to be a Nordpool sensor. Any sensor with the same format works:
+`optimizer.price_entity` does not have to be a Nordpool sensor. Keep `optimizer.price_source` at `nordpool`; any sensor with the same format works:
 
 | Field | Requirement |
 |-------|-------------|
@@ -323,6 +363,13 @@ Decision        hour 0: self_consume 0 W - optimizer_self_consume_no_gain
 Reasons         optimizer_self_consume_no_gain
 ```
 
+With `pv_source: ha_solcast` (replace `-k`/`-u` with `--pv_source ha_solcast`), the PV row names the integration and its last poll, and lists the entities:
+
+```
+PV          Solcast via HA (last polled 2026-10-05 05:15, 5 h ago)
+            sensor.solcast_pv_forecast_forecast_today, sensor.solcast_pv_forecast_forecast_tomorrow
+```
+
 The real output prints every hour. `--output json` prints the same object as the [`<prefix>/plan` topic](mqtt.md#optimizer-plan-topic). Exit codes: `0` plan computed, `1` configuration error or `--dry-run=false`, `2` optimizer fallback. See the [CLI reference](cli.md#optimize).
 
 ### Continuous dry run
@@ -377,7 +424,11 @@ On fallback, **Optimizer Action** shows `self_consume`, **Last Decision** shows 
 
 ### Who can steer the battery
 
-In optimize mode the battery follows whatever the Home Assistant price and consumption sensors say. Anyone who can change those sensor states — any Home Assistant user, an automation, or a holder of a long-lived token (for example via `POST /api/states/...`) — can make sbam charge from the grid at an expensive hour or discharge and export at a cheap one. sbam rejects implausible, stale and inconsistent prices and falls back to the inverter defaults, but a believable fake value is still acted on. The damage is limited to roughly one or two battery cycles a day times the price spread, plus wear.
+In optimize mode with Nordpool prices, the battery follows whatever the Home Assistant price and consumption sensors say. Anyone who can change those sensor states — any Home Assistant user, an automation, or a holder of a long-lived token (for example via `POST /api/states/...`) — can make sbam charge from the grid at an expensive hour or discharge and export at a cheap one. sbam rejects implausible, stale and inconsistent prices and falls back to the inverter defaults, but a believable fake value is still acted on. The damage is limited to roughly one or two battery cycles a day times the price spread, plus wear.
+
+With a [fixed tariff](#fixed-time-of-use-tariffs) no price sensor is read, so a fake sensor value cannot change the prices. A fake value of the consumption sensor or the optional EV sensor can still change what sbam does.
+
+With `pv_source: ha_solcast` this extends to the PV forecast entities, in every scheduler mode: write access to the configured PV entities = influence over grid charging. sbam drops implausible periods (outside 0–50 kW or the time window) and logs one input fingerprint per run (source, periods, total Wh, covered/expected half-hours), so a steered forecast shows up in the log.
 
 The same applies to anyone who can publish to sbam's MQTT command topics. Treat write access to these sensors and topics like access to the inverter: limit who has Home Assistant admin rights and long-lived tokens, and protect the broker with authentication and ACLs (see [MQTT commands](#mqtt-commands-in-optimize-mode)).
 
@@ -443,11 +494,11 @@ Any other command is rejected in optimize mode; none falls through to the handle
 
 | Code | Cause | What to do |
 |------|-------|-----------|
-| `optimizer_consumption_static_fallback` | At least one hour of day has fewer than 3 days of usable history; `pw_consumption / 24` is used for it. | Normal for the first days. Check that `pw_consumption` is realistic. |
+| `optimizer_consumption_static_fallback` | At least one hour of day has fewer than 3 days of usable history, or the history could not be read; `pw_consumption / 24` is used for it. | Normal for the first days. Otherwise look for `consumption profile build failed` in the log. Check that `pw_consumption` is realistic. |
 | `optimizer_consumption_entity_not_found` | The consumption entity does not exist or has no history; the whole profile is static. | Check `optimizer.consumption_entity` and the recorder. |
 | `optimizer_ev_entity_not_found` | `optimizer.ev_entity` is set but not found; EV subtraction is skipped. | Check `optimizer.ev_entity`. |
-| `optimizer_pv_forecast_missing` | Solcast has no data for some horizon hours; they count as 0 Wh. | Check the Solcast quota and `url`/`apikey`. On the free plan (10 requests per site per day), `cache_time` of about 3 h (`10800`) spreads the requests over the daylight hours; once the limit is reached sbam waits for the 00:00 UTC reset. |
-| `optimizer_pv_forecast_stale` | The cached forecast is older than `max(cache_time, 24 h)` and is treated as missing. | Check that Solcast requests succeed. |
+| `optimizer_pv_forecast_missing` | Solcast has no data for some horizon hours; they count as 0 Wh. With `pv_source: ha_solcast`: a forecast entity was not found, has no `detailedForecast` attribute (half-hourly breakdown `attr_brk_halfhourly` off), has no usable periods, or Home Assistant could not be reached; the Warn line names the entity. | `solcast_api`: check the Solcast quota and `url`/`apikey`. On the free plan (10 requests per site per day), `cache_time` of about 3 h (`10800`) spreads the requests over the daylight hours; once the limit is reached sbam waits for the 00:00 UTC reset. `ha_solcast`: see [Troubleshooting](#troubleshooting). |
+| `optimizer_pv_forecast_stale` | The cached forecast is older than `max(cache_time, 24 h)` and is treated as missing. With `pv_source: ha_solcast`: the integration's API last polled sensor is older than 24 h. | `solcast_api`: check that Solcast requests succeed. `ha_solcast`: check the integration's API quota and its log in Home Assistant. |
 
 ### Action (one per run, for the current hour)
 
@@ -474,10 +525,14 @@ Any other command is rejected in optimize mode; none falls through to the handle
 | `optimizer.purchase_surcharge: expected exactly 24 comma-separated numbers ... got 48` | A decimal comma (`0,52`) splits into two values. Use `.` as the decimal separator. |
 | `optimizer.vat_rate: must be a fraction between 0 and 1, got 25; did you mean 0.25?` | Enter VAT as a fraction. |
 | Warning `optimizer.ha_url uses plain http to a non-private host` | The token travels unencrypted. Use `https`. |
-| Plan sensors beyond a certain hour are `unavailable` | Normal: the horizon ends at the last published price. |
+| Plan sensors beyond a certain hour are `unavailable` | Normal with Nordpool prices: the horizon ends at the last published price. With a fixed tariff the plan always covers all 36 hours. |
 | All plan sensors `unavailable`, Optimizer Action `self_consume` | A fallback. Read **Decision Reason** and use the [reason codes](#reason-codes). |
-| Expected Cost has no unit | The currency could not be read from the price sensor yet. It is filled after the first successful price read. |
-| The plan grid-charges before a sunny day | PV is missing (`optimizer_pv_forecast_missing` / `_stale`) and counted as 0 Wh. Check Solcast. |
+| Expected Cost has no unit | Nordpool: the currency could not be read from the price sensor yet. It is filled after the first successful price read. Fixed tariff: `optimizer.static.currency` is empty (set it, for example to `AUD`), or no run has read the battery yet. |
+| The plan grid-charges before a sunny day | PV is missing (`optimizer_pv_forecast_missing` / `_stale`) and counted as 0 Wh. Check Solcast, or with `pv_source: ha_solcast` the Solcast integration in Home Assistant and the Warn lines below. |
+| Warn `PV forecast entity not found in Home Assistant; check the entity ID and that the Solcast PV Forecast integration is loaded` | `pv_source: ha_solcast` and the entity in `key` does not exist. Copy the ID from **Settings → Devices & services → Solcast PV Forecast → Entities** (IDs differ with HA's language). |
+| Warn `PV forecast entity has no detailedForecast attribute; enable the half-hourly breakdown (attr_brk_halfhourly) ...` | Turn on **Enable half-hourly breakdown attribute** in the integration's options. |
+| Warn `PV forecast entity could not be read from Home Assistant` | HA restarting, unreachable, or the token rejected (`status 401`/`403` in `error`). Usually clears on the next run; for 401/403 check `HA_TOKEN`. |
+| Warn `PV forecast not used: the Solcast integration last polled more than 24 h ago ...` | The integration stopped polling Solcast. Check its API quota and log in Home Assistant. |
 | `trigger_now` is rejected with `rate limited` | Wait 60 s between triggers. |
 | `set_reserve` is rejected | Expected in optimize mode; use `optimizer.min_soc_pct`. |
 | Leaving optimize mode | Set `scheduler_mode` back to `windows` or `crontab`. The optimizer entities are removed from Home Assistant and `<prefix>/plan` is cleared. |
