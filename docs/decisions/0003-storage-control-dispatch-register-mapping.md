@@ -58,7 +58,7 @@ The following must be verified on hardware **[V6]**:
 ### Conversion algorithm (`BuildDispatchRegisters`, S-003)
 
 1. Reject a non-finite `rateW` or `wChaMaxW`, and an unknown action.
-2. Reject `wChaMaxW` outside `[100, 30000]` W, and `InOutWRte_SF ≠ −2`. These are read from 40346, 40362 and 40369. On rejection the caller restores defaults with `optimizer_fallback_inverter_limits`.
+2. Reject `wChaMaxW` outside `[100, 58000]` W, and `InOutWRte_SF ≠ −2`. These are read from 40346, 40362 and 40369. On rejection the caller restores defaults with `optimizer_fallback_inverter_limits`.
 3. Clamp the rate **in float** to `[0, min(opt_max_*_rate_w, wChaMaxW)]`.
 4. Compute `pf = math.Round(rate / wChaMaxW × 10000)` and clamp it to `[0, 10000]` **before** `int16(pf)`.
 5. Apply the sign only to the documented register: charge → `OutWRte = −p`, discharge → `InWRte = −p`. All other values are constants from the table.
@@ -96,6 +96,12 @@ The addresses in the mapping table are the "int + SF" positions (storage model 1
 - Nothing is written when the storage model cannot be located or validated; the run falls back like a limits read failure.
 - The write allowlist (S-005) is computed from the resolved addresses.
 - The dry-run preview cannot locate the model without a connection; for `float`/`auto` it shows the int+SF positions and says so.
+
+### Upper bound for `WChaMax` (amendment, 2026-12-29)
+
+The plausibility bound in step 2 of the conversion algorithm was raised from 30000 W to 58000 W. Large batteries exceeded the old bound, so every dispatch was rejected and fell back with `optimizer_fallback_inverter_limits`. Two BYD HVM 16.6 towers read 30720 W on a Symo Gen24 10 kW (2 × 6 modules × 51.2 V × 50 A). By the same calculation, three HVM 19.3 towers would report 53760 W; this has not been measured.
+
+The bound only rejects implausible readings. Dispatch rates are still capped by `optimizer.max_charge_rate_w` and `optimizer.max_discharge_rate_w`, which remain at most 30000 W.
 
 ## Consequences
 

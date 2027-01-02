@@ -33,7 +33,7 @@ const (
 
 	// MinWChaMaxW and MaxWChaMaxW bound a plausible WChaMax reading (S-003).
 	MinWChaMaxW = 100.0
-	MaxWChaMaxW = 30000.0
+	MaxWChaMaxW = 58000.0
 	// ExpectedRateSF is the only InOutWRte_SF value sbam accepts.
 	ExpectedRateSF int16 = -2
 

@@ -285,7 +285,7 @@ func TestBuildDispatchRegisters_Rejects_T0104(t *testing.T) {
 	}{
 		{"WChaMax 0", DispatchCommand{Mode: DispatchDischarge, RateW: 3000}, InverterLimits{0, -2}, ErrInverterLimits},
 		{"WChaMax below 100", DispatchCommand{Mode: DispatchCharge, RateW: 50}, InverterLimits{99, -2}, ErrInverterLimits},
-		{"WChaMax above 30000", DispatchCommand{Mode: DispatchCharge, RateW: 50}, InverterLimits{30001, -2}, ErrInverterLimits},
+		{"WChaMax above 58000", DispatchCommand{Mode: DispatchCharge, RateW: 50}, InverterLimits{58001, -2}, ErrInverterLimits},
 		{"WChaMax negative", DispatchCommand{Mode: DispatchHold}, InverterLimits{-5000, -2}, ErrInverterLimits},
 		{"WChaMax NaN", DispatchCommand{Mode: DispatchHold}, InverterLimits{math.NaN(), -2}, ErrInverterLimits},
 		{"WChaMax Inf", DispatchCommand{Mode: DispatchHold}, InverterLimits{math.Inf(1), -2}, ErrInverterLimits},
@@ -307,6 +307,43 @@ func TestBuildDispatchRegisters_Rejects_T0104(t *testing.T) {
 	}
 }
 
+// Large batteries report a WChaMax above 30 kW: two BYD HVM 16.6 towers read
+// 30720 W. Everything up to and including MaxWChaMaxW is accepted, and the
+// rate stays a percentage of the value read.
+func TestBuildDispatchRegisters_LargeWChaMax(t *testing.T) {
+	cases := []struct {
+		name string
+		lim  InverterLimits
+		cmd  DispatchCommand
+		out  int16
+		in   int16
+	}{
+		{"charge at 30720 W", InverterLimits{WChaMaxW: 30720, RateSF: -2}, DispatchCommand{Mode: DispatchCharge, RateW: 3072}, -1000, 10000},
+		{"discharge at 30720 W", InverterLimits{WChaMaxW: 30720, RateSF: -2}, DispatchCommand{Mode: DispatchDischarge, RateW: 3072}, 10000, -1000},
+		{"charge at the 58000 W bound", InverterLimits{WChaMaxW: 58000, RateSF: -2}, DispatchCommand{Mode: DispatchCharge, RateW: 5800}, -1000, 10000},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w, err := BuildDispatchRegisters(tc.cmd, tc.lim)
+			require.NoError(t, err)
+			r := regsOf(w)
+			assert.Equal(t, tc.out, r[OutWRte])
+			assert.Equal(t, tc.in, r[InWRte])
+		})
+	}
+}
+
+// The same reading over Modbus: 30720 W is accepted and the charge is written.
+func TestApplyDispatch_LargeWChaMax(t *testing.T) {
+	f := newFakeInverter(t, 30720, 0, -2)
+	applied, err := ApplyDispatch(SunSpecIntSF, modbus_ip, DispatchCommand{Mode: DispatchCharge, RateW: 3072}, dispatchPort)
+	require.NoError(t, err)
+	assert.InDelta(t, 30720.0, applied.Limits.WChaMaxW, 1e-9)
+	assert.Equal(t, int16(-1000), f.get(OutWRte))
+	assert.Equal(t, int16(10000), f.get(InWRte))
+	assert.Equal(t, int16(2), f.get(StorCtl_Mod))
+}
+
 // T-0104: implausible limits read from the inverter mean nothing is written.
 func TestApplyDispatch_BadInverterLimitsWritesNothing_T0104(t *testing.T) {
 	cases := []struct {
@@ -317,7 +354,7 @@ func TestApplyDispatch_BadInverterLimitsWritesNothing_T0104(t *testing.T) {
 	}{
 		{"WChaMax 0", 0, 0, -2},
 		{"SF -1", 5000, 0, -1},
-		{"WChaMax scaled too large", 5000, 1, -2},
+		{"WChaMax scaled too large", 6000, 1, -2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
