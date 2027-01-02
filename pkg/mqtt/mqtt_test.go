@@ -16,6 +16,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
 
 	"sbam/src/utils"
@@ -206,14 +208,30 @@ func TestPublishAvailabilityRetained(t *testing.T) {
 func TestReconnectAfterBrokerRestart(t *testing.T) {
 	address := reserveTCPAddress(t)
 	broker := newTestBroker(t, address, nil)
-	defer broker.Close()
+	// A closure, so the restarted broker is the one closed.
+	defer func() { broker.Close() }()
 
-	client := mustConnectClient(t, Config{
+	delayConnectHandler(t)
+	client, err := New(Config{
 		Enabled:  true,
 		Broker:   "tcp://" + address,
 		ClientID: "reconnect-client",
 	})
+	require.NoError(t, err)
+	connected := make(chan struct{}, 2)
+	client.OnConnect(func() { connected <- struct{}{} })
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	require.NoError(t, client.Connect(ctx))
 	defer disconnectClient(t, client)
+
+	// Crash only after the connect handler's publishes are acknowledged, so
+	// nothing is left to re-send.
+	select {
+	case <-connected:
+	case <-ctx.Done():
+		require.FailNow(t, "connect handler did not finish")
+	}
 
 	broker.Crash()
 
@@ -222,12 +240,17 @@ func TestReconnectAfterBrokerRestart(t *testing.T) {
 	assert.Eventually(t, func() bool {
 		return client.IsConnected()
 	}, 25*time.Second, 100*time.Millisecond)
+	select {
+	case <-connected:
+	case <-time.After(testTimeout):
+		require.FailNow(t, "connect handler did not finish after the reconnect")
+	}
 
 	subscriber := mustConnectClient(t, Config{Enabled: true, Broker: "tcp://" + address, ClientID: "reconnect-subscriber"})
 	defer disconnectClient(t, subscriber)
 
 	messages := make(chan receivedMessage, 1)
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel = context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
 	require.NoError(t, subscriber.Subscribe(ctx, stateTopic(""), qosAtLeastOnce, func(topic string, payload []byte) {
 		messages <- receivedMessage{topic: topic, payload: payload}
@@ -641,6 +664,29 @@ func TestPublisherSwallowsErrorsAndLogsWarn(t *testing.T) {
 	assert.Equal(t, 3, observed.FilterMessage("mqtt publish failed").Len())
 }
 
+// delayConnectHandler holds paho's connect handler back at its first log line
+// until paho's resume step is over. paho v1.5.1 runs both at once, and resume
+// re-sends a publish the handler has just stored while it is still being
+// written (a data race inside the library).
+func delayConnectHandler(t *testing.T) {
+	t.Helper()
+	var core zapcore.Core = delayedCore{Core: *testLogCore.Load(), message: "mqtt connection established"}
+	previous := testLogCore.Swap(&core)
+	t.Cleanup(func() { testLogCore.Store(previous) })
+}
+
+type delayedCore struct {
+	zapcore.Core
+	message string
+}
+
+func (c delayedCore) Write(entry zapcore.Entry, fields []zapcore.Field) error {
+	if entry.Message == c.message {
+		time.Sleep(200 * time.Millisecond)
+	}
+	return c.Core.Write(entry, fields)
+}
+
 func newTestBroker(t *testing.T, address string, ledger *brokerauth.Ledger) *testBroker {
 	t.Helper()
 
@@ -676,12 +722,39 @@ func newTestBroker(t *testing.T, address string, ledger *brokerauth.Ledger) *tes
 	return &testBroker{server: server, address: address}
 }
 
+// Close shuts the broker down. mochi's Server.Close disconnects the clients
+// registered when it runs and then waits for every connection to end, so a
+// client that reconnects in between (paho auto-reconnect) would make it wait
+// forever. Late connections are therefore stopped until it returns.
 func (b *testBroker) Close() {
 	if b == nil || b.server == nil {
 		return
 	}
-	_ = b.server.Close()
+	server := b.server
 	b.server = nil
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = server.Close()
+	}()
+
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-ticker.C:
+			stopBrokerClients(server)
+		}
+	}
+}
+
+func stopBrokerClients(server *broker.Server) {
+	for _, client := range server.Clients.GetAll() {
+		client.Stop(errors.New("test broker stopping"))
+	}
 }
 
 func (b *testBroker) Crash() {
@@ -689,10 +762,7 @@ func (b *testBroker) Crash() {
 		return
 	}
 
-	for _, client := range b.server.Clients.GetAll() {
-		client.Stop(errors.New("test broker crash"))
-	}
-
+	stopBrokerClients(b.server)
 	b.Close()
 }
 
@@ -949,14 +1019,9 @@ func (c *fakeMQTTClient) OnConnect(cb func()) {}
 func withObservedLogger(t *testing.T) *observer.ObservedLogs {
 	t.Helper()
 
-	previous := utils.Log
 	core, observed := observer.New(zap.DebugLevel)
-	utils.Log = zap.New(core).Sugar()
-
-	t.Cleanup(func() {
-		_ = utils.Log.Sync()
-		utils.Log = previous
-	})
+	previous := testLogCore.Swap(&core)
+	t.Cleanup(func() { testLogCore.Store(previous) })
 
 	return observed
 }
@@ -1450,4 +1515,36 @@ func mapKeys(m map[string]any) []string {
 		keys = append(keys, key)
 	}
 	return keys
+}
+
+// testLogCore receives the package's log entries during tests. TestMain points
+// utils.Log at it once: paho goroutines can outlive the test that started them,
+// so tests swap this target instead of writing utils.Log.
+var testLogCore atomic.Pointer[zapcore.Core]
+
+type swappableCore struct{ fields []zapcore.Field }
+
+func (c swappableCore) Enabled(level zapcore.Level) bool { return (*testLogCore.Load()).Enabled(level) }
+
+func (c swappableCore) With(fields []zapcore.Field) zapcore.Core {
+	return swappableCore{fields: append(append([]zapcore.Field{}, c.fields...), fields...)}
+}
+
+func (c swappableCore) Check(entry zapcore.Entry, checked *zapcore.CheckedEntry) *zapcore.CheckedEntry {
+	if c.Enabled(entry.Level) {
+		return checked.AddCore(entry, c)
+	}
+	return checked
+}
+
+func (c swappableCore) Write(entry zapcore.Entry, fields []zapcore.Field) error {
+	return (*testLogCore.Load()).Write(entry, append(append([]zapcore.Field{}, c.fields...), fields...))
+}
+
+func (c swappableCore) Sync() error { return (*testLogCore.Load()).Sync() }
+
+func installSwappableLogger() {
+	core := utils.Log.Desugar().Core()
+	testLogCore.Store(&core)
+	utils.Log = zap.New(swappableCore{}).Sugar()
 }
